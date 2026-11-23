@@ -182,7 +182,7 @@ def _dwf():
 # it is given, so four files sharing a prefix mint four identical GUID sets - and
 # a GUID that collides with another file's is a silent non-draw. The Exchange's
 # registry in docs/CUSTOM_UI.md is per file for exactly this reason: DE16 panel,
-# DE17 row, DE18 button. DE14-DE18 are the Exchange and rites panels, GG21 is the
+# DE17 row, DE18 button. DE14-DE18 and DE1A-DE1D are the Exchange and rites panels, GG21 is the
 # Great Guilds, DE15 is RETIRED and must never be reused.
 GUID_PREFIXES = {
     "derpy_ic_panel.twui.xml":  "IC30",

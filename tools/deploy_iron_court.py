@@ -17,9 +17,8 @@ copy there shadows the Workshop one.
 AN UNKNOWN FLAG IS REFUSED: ignoring it would let a mistyped --selftest build
 and deploy the pack.
 
-Needs RPFM OPEN - the MCP server only exists while it is. The registered MCP tools
-are often absent (the server starts after Claude Code); rpfm_client.call talks raw
-HTTP to the same server either way.
+Needs rpfm_server, which rpfm_client starts headless when nothing listens on 45127
+(the RPFM window need not be open); rpfm_client.call talks raw HTTP to it.
 
 CREATE, IMPORT AND SAVE MUST BE ONE RUN: rpfm_client closes the new pack when this
 script exits, saved or not, so there is no resuming this half way through.

@@ -13,7 +13,7 @@ Since then, and beyond Rome 2's list: culture traits replaced the rolled place o
 run), and a war council, party claims on conquered provinces and secrets were built as
 `58D5347C` on 2026-10-19 and live-tested the same day
 (`sessions/LIVE_TEST_20261019_IRON_COURT_WAR_CLAIMS_SECRETS.md`, which lists four open questions
-for the author).
+for the author; all four were decided and fixed 2026-10-24 in build `1589E7FC`).
 
 The question this answers: **which of Rome 2's politics mechanics does the Iron Court already
 have, which are missing, and of the missing ones, which can actually be built in WH3.**
@@ -456,7 +456,8 @@ is enforcing. They were re-aimed, not resynced.
 `tools/preview_iron_court.py` renders this tab to
 `.skilltree_cache/ui_preview/ic_court.png` with the game shut, out of TWUI Studio's vendored
 parser and rasteriser and `gen_ic_ui.py`'s own coordinates. It also runs TWUI Studio's
-diagnostics over all six `derpy_ic_*.twui.xml` files — an independent reader, which is worth
+diagnostics over every `derpy_ic_*.twui.xml` file (six when this was written, thirty staged on
+2026-11-23) — an independent reader, which is worth
 having because every check in the generator was written by the same hand as the files it checks.
 
 It draws in `_panel_order`'s order, not alphabetically, because that is the order the engine
@@ -483,7 +484,8 @@ The backdrop is `ui/derpy_ic/panel_bg.png`, built by `tools/make_ic_backdrop.py`
 key-art still. Two things about it are not obvious:
 
 - It is dimmed to **42%**, the largest hundredth that clears 4.5:1 against `#FFF8D7` on all 82
-  measured cells; undimmed, 57 of them fail. Which cells are measured is derived rather than
+  cells it measured then; undimmed, 57 of them failed. (`--check` measured 58 cells per race on
+  2026-11-23.) Which cells are measured is derived rather than
   listed — a cell counts unless an opaque plate contains it, and the opaque plates are whatever
   `_panel_order` sorts to tier -1 — because a typed list went stale the moment the columns moved
   the Crown's block onto a plate, and then reported unreadable text that had a box behind it.
@@ -693,3 +695,8 @@ CA's own entry: *"This value must be positive."* So the embezzlement can pay the
 nothing in this system can ever take gold away through that call. Recorded at the call site and
 asserted in the harness, because the parameter is named `amount` and the constraint is nowhere in
 the signature.
+
+(Superseded, checked 2026-11-23: CA's wording is wrong for WH3. A negative amount does charge,
+measured 5000 -> 4900 on -100 while building the Zharr Exchange on 2026-09-04, and the shipped
+Iron Court script now charges favours, the war overrule's gold and a seeded lord's price through
+`cm:treasury_mod(faction_key, -cost)`. The harness's `treasury_mod` stub says so too.)
