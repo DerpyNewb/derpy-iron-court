@@ -1,9 +1,8 @@
 # Iron Court edge-case pass, 2026-12-06
 
 The 2026-12-06 pass was offline only. The 2026-12-07 follow-up, at the end of this file, tested
-in game with a test pack loaded from the session scratchpad. Nothing was packed into
-`Modpacks/`, deployed or uploaded. The work starts from build 663B65C0, the shipped pack. The staged Lua, the generator and the art in
-`Modding Files/pack/` are now ahead of every pack.
+in game with a test pack loaded from the session scratchpad. The work starts from build 663B65C0.
+Both passes shipped together as build 9B6AEA00, uploaded on 2026-12-07 (see "Release" at the end).
 
 ## What was wrong and what changed
 
@@ -164,4 +163,21 @@ Not reproduced: a battle wound. One test battle killed a generic lord outright i
 wounding him. The scripted wound and the faction-leader kill both go through the same events,
 so the fix should cover it, but no battle has shown it.
 
-The public repo (`repos/derpy-iron-court`) hasn't been synced.
+The public repo (`repos/derpy-iron-court`) was synced at commit eca2fa3.
+
+## Release, 2026-12-07
+
+Build 9B6AEA00 (17,603,767 bytes) was deployed to Workshop folder 3832328087 and uploaded at
+13:31 with `Modding Files/Backup/pre_upload_20261207_iron_court/`; Steam's workshop log says
+"Upload finished ... OK" and the published size moved from 15,534,475 to 17,603,767. Against
+663B65C0 it changes four Lua files and adds 882 hold-art images. Thirteen DB tables differ in
+bytes, but every row decodes the same. The hold colours went out unapproved; before this
+they drew blank white squares.
+
+The release test ran on the author's 84-mod list in Immortal Empires Expanded. Mixu's three
+Chaos Dwarf factions (Gargath, Black Kraken, Lost Slavers) start dead there; as Gargath the
+court found no settlement, logged "no spawn point" and stopped seeding without an error.
+`cr_chd_skullstack` seeded 5 of 5 lords (Crown, Legion, Ledger), and the panel opened and closed
+cleanly. Every script error in both logs came from other mods or from CA's scripts reacting to
+modded factions. The test stopped during the AI's turn 1 at the author's request, so no turn
+start and no Dwarf faction were played on that list.
