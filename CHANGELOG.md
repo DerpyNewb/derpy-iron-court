@@ -5,6 +5,31 @@ Builds of `derpy_iron_court.pack`, newest first. The detail behind each entry is
 builds before that were only ever deployed to the game's `data/` folder. Early builds
 recorded a SHA-256 or only a size, not an MD5.
 
+## 2026-12-07 - build 9B6AEA00
+
+Uploaded 2026-12-07 13:31. MD5 `9B6AEA0076E3DE7215B7D0973A841CEE`, 17,603,767 bytes. Build
+663B65C0 below with four Lua files changed and 882 images added, the seat art for the 14
+confederated Dwarf holds. Thirteen DB tables were rewritten with the same rows. The detail is in
+`docs/history/HANDOFF_20261206_IRON_COURT_EDGE_CASES.md`.
+
+- **A wounded lord keeps his place.** A wound gives a character a new CQI, so he lost his
+  influence, ambition, seat and province. `IC.reborn` now moves all of it to the new CQI.
+  Checked in game.
+- **A confederation seats its party.** The court now records who is in each court at turn start,
+  so the lords who arrive by confederation are no longer counted as the host's own. Checked in
+  game for Chaos Dwarfs and Dwarfs.
+- Confederated Dwarf holds have seat colours. A seat's weight comes off the party it was
+  credited to. A seat whose holder is gone is freed. Renown draws give the party's culture.
+- Switching courts off and on keeps the Book's fired bands and voids an open demand. The
+  Governments switch works both ways.
+- A party with nowhere to rise dissolves. Bribe, Pledge and the calm offer clear the pressure.
+  Provoke is refused on a sworn party. A second battle in one turn counts. Plot odds round toward
+  zero. Risings hold no war council. A co-op partner's dead faction is never woken as a rising.
+- The MCT relock fires on every close. Vote percentages add up to 100. "1 turn" is singular.
+- Harness 1285 checks, 1,520 mutants. Release-tested on the author's 84-mod list as
+  `cr_chd_skullstack` in Immortal Empires Expanded: the court seeded 5 of 5 lords with no
+  Iron Court error. Only turn 1 was played.
+
 ## 2026-11-18 - build 663B65C0
 
 Uploaded 2026-11-18 23:10. MD5 `663B65C02EF25CB3A2074EDD66C54F8A`, 15,534,475 bytes. Build
