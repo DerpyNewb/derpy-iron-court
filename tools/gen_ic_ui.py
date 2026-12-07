@@ -1759,6 +1759,32 @@ CONFED_COLOUR = {
     "skullstack": "#8C8C8CFF",   # bone
     "zharrduk":   "#5B3A1EFF",   # plain earth
 }
+# A COLOUR PER DWARF HOLD a Dwarf court can absorb: the hold's banner_colour_primary out of
+# CA's factions_tables, brought to the seat colours' brightness and turned in hue until it
+# is at least dE 20 (CIE76) from the nine parties and every hold above it. A Dwarf court
+# never seats a Chaos Dwarf faction, so these are only held apart from the nine.
+DWF_CONFED_COLOUR = {
+    "karaz":     "#277BB8FF",   # banner #329FEE
+    "kadrin":    "#C63F3FFF",   # banner #9D3232
+    "angrund":   "#303FBFFF",   # banner #2136B8, lifted a shade
+    "throng":    "#CCB529FF",   # banner #F3BB29, hue +8
+    "ironbrow":  "#6EB0B8FF",   # banner #E1FCFF
+    "malakai":   "#8F8726FF",   # banner #E0723C, hue +36: the Forge's orange
+    "barakvarr": "#8A2274FF",   # banner #613278, hue +32 and lifted: the Tower's purple
+    "zhufbar":   "#3DCCC4FF",   # banner #329EA7, hue -8
+    "krakadrak": "#37CCA1FF",   # banner #32BAA5, hue -8
+    "azorn":     "#875184FF",   # banner #4F4673, hue +51: the Tower's purple
+    "norn":      "#B83158FF",   # banner #BA3832, hue -20: Kadrin's red
+    "hirn":      "#A2B538FF",   # banner #9FA132, hue +8
+    "azul":      "#124FB2FF",   # banner #325A6B, hue +19 and lifted: a dark ring vanishes on the map
+    "ziflin":    "#B2694BFF",   # banner #9E5D42
+}
+# EVERY ABSORBED FACTION OF EITHER RACE THAT NEEDS ART: a seat's wedges, plate, map ring
+# and name wash are named by its slug, and a slug with none draws a blank white square.
+# CONFED_SEATS stays the Chaos Dwarfs' alone: it sizes the bar, which the model sizes too.
+DWF_CONFED_SEATS = [h[0] for h in IC.DWF_ORIGINS if h[1]]
+ART_CONFED = CONFED_SEATS + DWF_CONFED_SEATS
+ART_CONFED_COLOUR = dict(CONFED_COLOUR, **DWF_CONFED_COLOUR)
 # IN SEAT ORDER: the nine interests first, then the factions in IC.ORIGINS
 # order. bar_layers() indexes this list by SEGMENT, and the model hands each
 # confederate party the segment its origin owns - so a colour out of order here
@@ -3149,8 +3175,8 @@ def wedge_colours():
     out = {None: PLATE_NONE_COLOUR}
     for p in IC.PARTIES:
         out[p[0]] = HOUSE_COLOUR[p[0]]
-    for slug in CONFED_SEATS:
-        out[slug] = CONFED_COLOUR[slug]
+    for slug in ART_CONFED:
+        out[slug] = ART_CONFED_COLOUR[slug]
     return out
 
 
@@ -4092,8 +4118,8 @@ def build_plates():
     # own flag, which ships with the faction and is resolved at runtime. The
     # plate cannot be - it is the colour behind its men's portraits and under
     # its segment on the bar, and both are picture paths.
-    for slug in CONFED_SEATS:
-        out[plate_path(slug)] = plate_pixels(CONFED_COLOUR[slug])
+    for slug in ART_CONFED:
+        out[plate_path(slug)] = plate_pixels(ART_CONFED_COLOUR[slug])
     for side, colour in LAW_PBAR_COLOUR.items():
         out[law_pbar_path(side)] = plate_pixels(colour)
     out[law_pbar_path("rim")] = frame_pixels(LAW_PBAR_RIM_PX, LAW_PBAR_RIM_BAND)
@@ -4107,8 +4133,8 @@ def build_plates():
     # one ring per party and per absorbed faction, painted by SetImagePath.
     for p in IC.PARTIES:
         out[gm_ring_path(p[0])] = map_ring_pixels(HOUSE_COLOUR[p[0]], GM_RING, 4)
-    for slug in CONFED_SEATS:
-        out[gm_ring_path(slug)] = map_ring_pixels(CONFED_COLOUR[slug], GM_RING, 4)
+    for slug in ART_CONFED:
+        out[gm_ring_path(slug)] = map_ring_pixels(ART_CONFED_COLOUR[slug], GM_RING, 4)
     # AND ITS COLOUR ACROSS THE NAME PLATE.
     for slug, hexcol in gm_wash_colours().items():
         out[gm_wash_path(slug)] = gm_wash_pixels(hexcol)
@@ -6361,7 +6387,7 @@ def gm_wash_path(slug):
 def gm_wash_colours():
     """slug -> colour, every party and absorbed faction a governor can serve."""
     out = dict((p[0], HOUSE_COLOUR[p[0]]) for p in IC.PARTIES)
-    out.update((slug, CONFED_COLOUR[slug]) for slug in CONFED_SEATS)
+    out.update((slug, ART_CONFED_COLOUR[slug]) for slug in ART_CONFED)
     return out
 
 
@@ -7744,6 +7770,41 @@ def check():
                    "wrong or the portrait folders moved" % MASK_PREFIX)
     if len(set(BAR_COLOURS)) != len(BAR_COLOURS):
         out.append("standing bar colours are not all distinct")
+    _nine = [HOUSE_COLOUR[p[0]] for p in IC.PARTIES]
+    if len(set(_nine + [DWF_CONFED_COLOUR[s] for s in DWF_CONFED_SEATS])) != len(_nine) + len(DWF_CONFED_SEATS):
+        out.append("the Dwarf holds' seat colours are not distinct from each other and the nine")
+    _missing = sorted(set(s for s, f, _n in IC.DWF_ORIGINS if f) - set(DWF_CONFED_COLOUR))
+    if _missing:
+        out.append("Dwarf holds with no seat colour, which would draw blank squares: %s" % ", ".join(_missing))
+
+    def _lin(hexs):
+        c = [int(hexs[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    _floor = min(_lin(h) for h in _nine)
+    _dim = sorted(s for s in DWF_CONFED_SEATS if _lin(DWF_CONFED_COLOUR[s]) < _floor)
+    if _dim:
+        out.append("Dwarf holds darker than every party, whose map ring and wedges vanish "
+                   "on the dark ground: %s" % ", ".join(_dim))
+
+    def _lab(hexs):
+        c = [int(hexs[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+        r, g, b = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        xyz = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047,
+               0.2126 * r + 0.7152 * g + 0.0722 * b,
+               (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883)
+        f = [t ** (1 / 3.0) if t > 0.008856 else 7.787 * t + 16 / 116.0 for t in xyz]
+        return (116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2]))
+    _seats = [(p[0], HOUSE_COLOUR[p[0]]) for p in IC.PARTIES] + [
+        (s, DWF_CONFED_COLOUR[s]) for s in DWF_CONFED_SEATS if s in DWF_CONFED_COLOUR]
+    for _i, (_a, _ca) in enumerate(_seats):
+        for _b, _cb in _seats[_i + 1:]:
+            if _a not in DWF_CONFED_COLOUR and _b not in DWF_CONFED_COLOUR:
+                continue
+            _de = sum((p - q) ** 2 for p, q in zip(_lab(_ca), _lab(_cb))) ** 0.5
+            if _de < 20:
+                out.append("seat colours %s and %s are only %.1f apart (CIELAB), under 20"
+                           % (_a, _b, _de))
 
     # 23. EVERY INLINE ICON THE PANEL WRITES INTO A STRING. Check 3 walks the
     #     twui's imagepath attributes and check 21 the paths the Lua hands to
@@ -9120,6 +9181,8 @@ def check():
                         got.append(COST_MARKUP + "9999")
                     elif piece == "%d":
                         got.append("9999")
+                    elif arg.endswith('and "" or "s"'):
+                        got.append("s")
                     else:
                         got.append(_widest)
                 return "".join(got)
@@ -10721,5 +10784,64 @@ def main(argv):
     return 0
 
 
+
+# Above the swaps on purpose: run as __main__, the Rust ports read a second gen_ic_ui import's constants, so --selftest's patches never reach them.
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
+# >>> fast-anything: gen_ic_ui.rim_pixels >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable gen_ic_ui.rim_pixels
+def _fast_anything_load():
+    import os, sys
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_gen_ic_ui_rim_pixels import rim_pixels
+    except ImportError:
+        return None
+    return rim_pixels
+rim_pixels = _fast_anything_load() or rim_pixels
+del _fast_anything_load
+# <<< fast-anything: gen_ic_ui.rim_pixels <<<
+
+# >>> fast-anything: gen_ic_ui.div_pixels >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable gen_ic_ui.div_pixels
+def _fast_anything_load():
+    import os, sys
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_gen_ic_ui_div_pixels import div_pixels
+    except ImportError:
+        return None
+    return div_pixels
+div_pixels = _fast_anything_load() or div_pixels
+del _fast_anything_load
+# <<< fast-anything: gen_ic_ui.div_pixels <<<
+
+# >>> fast-anything: gen_ic_ui.plate_pixels >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable gen_ic_ui.plate_pixels
+def _fast_anything_load():
+    import os, sys
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_gen_ic_ui_plate_pixels import plate_pixels
+    except ImportError:
+        return None
+    return plate_pixels
+plate_pixels = _fast_anything_load() or plate_pixels
+del _fast_anything_load
+# <<< fast-anything: gen_ic_ui.plate_pixels <<<

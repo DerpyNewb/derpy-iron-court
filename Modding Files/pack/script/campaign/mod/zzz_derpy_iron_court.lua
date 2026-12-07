@@ -209,7 +209,7 @@ function IC.rebel_faction(exclude)
     local joined = fallback
     for i = 1, #R.ORIGINS do
         local key = R.ORIGINS[i].faction
-        if key and key ~= exclude and dead_one(key) then return key, true end
+        if key and key ~= exclude and not IC.is_human(key) and dead_one(key) then return key, true end
     end
     return joined, false
 end
@@ -1080,10 +1080,18 @@ function IC.council_for(faction_key)
     if not IC.council_on() then return false end
     if IC.is_human(faction_key) then return true end
     if IC.TUNE.ai_council == false then return false end
-    for _, key in ipairs(IC.R(faction_key).REBEL_POOL) do
-        if key == faction_key then return false end
+    return not IC.is_rising(faction_key)
+end
+
+IC.RISING = "derpy_ic_rising_"
+function IC.is_rising(key)
+    for _, rk in ipairs(IC.RACE_ORDER) do
+        for _, k in ipairs(IC.RACES[rk].REBEL_POOL) do
+            if k == key then return true end
+        end
     end
-    return true
+    local by = cm:get_saved_value(IC.RISING .. tostring(key))
+    return by ~= nil and by ~= ""
 end
 
 -- CLAIMS ON CONQUERED LAND'S SWITCH.
@@ -1347,10 +1355,11 @@ function IC.refresh_live_tune()
     end)
     if not changed then return false end
     cm:set_saved_value("derpy_ic_tuned", IC.pack_tune(IC.TUNE))
+    if off.dwarf_courts == false then IC.know_courts() end
     -- A COUNTDOWN SWITCHED OFF ENDS NOW, not at the next turn: the panel reads
     -- every one. With its switch off, each call below only clears.
     -- The courts still on disk are settled by IC.load.
-    if off.secession or off.pressure or off.crown_split or off.governments
+    if off.secession or off.pressure or off.crown_split or off.governments ~= nil
        or off.gov_drift or off.laws ~= nil or off.council ~= nil or off.claims ~= nil
        or off.ai_council ~= nil or off.disloyal_armies ~= nil then
         for faction_key in pairs(IC.state) do
@@ -1372,7 +1381,8 @@ function IC.settle_switches(faction_key)
     if not IC.governments_on() or IC.TUNE.gov_drift == false then
         IC.court(faction_key).gov_ask = nil
     end
-    if not IC.governments_on() then IC.apply_gov_bundle(faction_key) end
+    -- ON OR OFF, the bundle follows the switch, as the laws' do.
+    IC.apply_gov_bundle(faction_key)
     -- LAWS OFF DROPS THE OPEN LAW VOTES, and only those: the war council's vote
     -- is its own switch's. On or off, the bundles follow the switch. The laws in
     -- force stay in the save.
@@ -1418,6 +1428,7 @@ local function new_court()
     return {
         houses   = {},   -- [slug] = {weight = n, loyalty = n, clock = n}
         offices  = {},   -- [office slug] = character cqi
+        seat_by  = {},   -- [office slug] = the party its weight was credited to
         terms    = {},   -- [office slug] = turn the term ends
         govs     = {},   -- [province key] = character cqi
         -- [province key] = weight grown under its governor. nil: a governor
@@ -1991,7 +2002,8 @@ function IC.pack(faction_key)
             h.snub_key or "-")
     end
     for slug, cqi in pairs(court.offices) do
-        offices[#offices + 1] = slug .. "," .. tostring(cqi)
+        local by = court.seat_by and court.seat_by[slug]
+        offices[#offices + 1] = slug .. "," .. tostring(cqi) .. (by and ("," .. by) or "")
     end
     for province, cqi in pairs(court.govs) do
         local grown = court.gov_grown and court.gov_grown[province]
@@ -2203,7 +2215,10 @@ function IC.unpack(faction_key, packed)
     end
     for _, entry in ipairs(split(fields[2] or "", ";")) do
         local bits = split(entry, ",")
-        if #bits >= 2 then court.offices[bits[1]] = tonumber(bits[2]) end
+        if #bits >= 2 then
+            court.offices[bits[1]] = tonumber(bits[2])
+            court.seat_by[bits[1]] = bits[3]
+        end
     end
     for _, entry in ipairs(split(fields[3] or "", ";")) do
         local bits = split(entry, ",")
@@ -3007,11 +3022,7 @@ function IC.war_candidate(faction_key, target_key, seen)
     if not IC.is_human(faction_key) and them:subculture() == own:subculture() then
         return false, "kin"
     end
-    local rising = false
-    for _, key in ipairs(IC.R(faction_key).REBEL_POOL) do
-        if key == target_key then rising = true end
-    end
-    if rising or them:is_rebel() or them:is_quest_battle_faction() then return false, "rebel" end
+    if IC.is_rising(target_key) or them:is_rebel() or them:is_quest_battle_faction() then return false, "rebel" end
     if own:at_war_with(them) then return false, "at_war" end
     if IC.war_treaty(faction_key, target_key) then return false, "treaty" end
     if not (seen or IC.war_snapshot(faction_key)).near[target_key]
@@ -3514,6 +3525,7 @@ function IC.remove_house(faction_key, slug)
         end
         court.offices[seats[i]] = nil
         court.terms[seats[i]] = nil
+        IC.seat_debit(faction_key, seats[i], nil)
     end
     for i = 1, #provinces do court.govs[provinces[i]] = nil end
     if IC.drop_party_business then IC.drop_party_business(faction_key, slug) end
@@ -3868,7 +3880,11 @@ function IC.deed_join(character, faction_key)
     IC.log(faction_key, "drawn", party, nil, IC.renown(faction_key, party))
     IC.feed(faction_key, "party_drawn", IC.party_drawn_key(faction_key, party))
     IC.save(faction_key)
-    return IC.trade_in(party, faction_key)
+    -- CULTURE FIRST, as IC.background_for: a Kadrin man drawn into the Legion is a Slayer.
+    local culture, binding = IC.culture_for(character, faction_key, party)
+    local subtype
+    pcall(function() subtype = character:character_subtype_key() end)
+    return IC.trade_in(party, faction_key, culture, subtype), culture, binding
 end
 
 -- WHO CAN SPEAK FOR A PARTY: a lord, or a garrison commander (IC.party_colonel)
@@ -5172,6 +5188,17 @@ function IC.office_weight(office_slug, slug, faction_key)
     return gain
 end
 
+-- `fallback` is for a seat filled before seat_by was saved.
+function IC.seat_debit(faction_key, office_slug, fallback)
+    local court = IC.court(faction_key)
+    local paid = (court.seat_by or {})[office_slug] or fallback
+    if court.seat_by then court.seat_by[office_slug] = nil end
+    if paid and court.houses[paid] then
+        court.houses[paid].weight = math.max(1,
+            court.houses[paid].weight - IC.office_weight(office_slug, paid, faction_key))
+    end
+end
+
 -- The man whose term in this seat ended last, until someone else takes it.
 function IC.is_renewal(faction_key, office_slug, cqi)
     local last = IC.court(faction_key).last[office_slug]
@@ -5205,6 +5232,8 @@ function IC.appoint(faction_key, office_slug, cqi)
     if slug and court.houses[slug] then
         court.houses[slug].weight = court.houses[slug].weight
             + IC.office_weight(office_slug, slug, faction_key)
+        court.seat_by = court.seat_by or {}
+        court.seat_by[office_slug] = slug
     end
     if not renewal then
         IC.move_loyalty(faction_key, slug, IC.TUNE.loyalty_appointed)
@@ -5235,10 +5264,7 @@ function IC.dismiss(faction_key, office_slug, quiet)
     -- card reads "Term ends this turn", and a grudge never fades.
     local ending = IC.term_left(faction_key, office_slug) == 0
     court.offices[office_slug] = nil
-    if slug and court.houses[slug] then
-        court.houses[slug].weight = math.max(1,
-            court.houses[slug].weight - IC.office_weight(office_slug, slug, faction_key))
-    end
+    IC.seat_debit(faction_key, office_slug, slug)
     if not quiet then
         IC.move_loyalty(faction_key, slug, IC.TUNE.loyalty_dismissed)
         if not ending then IC.grudge_write(faction_key, slug, "dismiss") end
@@ -5832,19 +5858,149 @@ function IC.reconcile_governors(faction_key)
     for _, key in ipairs(IC.seats(faction_key)) do held[key] = true end
 
     for province_key, cqi in pairs(court.govs) do
-        local drop = false
-        if not held[province_key] then
-            drop = true                       -- province lost, razed or never held
-        else
-            local character = IC.character_by_cqi(faction_key, cqi)
-            if not character then
-                drop = true                   -- dead, or gone with a seceded house
-            else
-            end
+        -- Province lost, razed or never held; or the man dead, or gone with a
+        -- seceded house.
+        if not held[province_key] or not IC.character_by_cqi(faction_key, cqi) then
+            local slug = IC.house_of_cqi(faction_key, cqi)
+            if slug then IC.log(faction_key, "gov_off", slug, province_key, 0) end
+            court.govs[province_key] = nil
+            if court.gov_grown then court.gov_grown[province_key] = nil end
         end
-        if drop then court.govs[province_key] = nil end
     end
     IC.save(faction_key)
+end
+
+-- A SEAT-HOLDER WHO CAME BACK UNDER A NEW CQI (a wound gives one: 2695 came back as
+-- 2696) is found again by his title, which the wound keeps, and his seat, influence and
+-- ambition move to the new cqi. A seat nobody wears the title of any more is vacated
+-- quietly, or it would stay held by nobody and its weight never come off.
+function IC.reconcile_offices(faction_key)
+    local court = IC.court(faction_key)
+    local faction = real_faction(faction_key)
+    if not faction then return end
+    local vacated = false
+    for office_slug, cqi in pairs(court.offices) do
+        if not IC.character_by_cqi(faction_key, cqi) then
+            local trait = IC.office_trait(office_slug, faction_key)
+            local list, now = faction:character_list(), nil
+            for i = 0, list:num_items() - 1 do
+                local man = list:item_at(i)
+                if man:has_trait(trait) then now = man:command_queue_index() break end
+            end
+            if now then
+                court.offices[office_slug] = now
+                -- OVER what he was given at the rebirth: ic_born priced him
+                -- as a recruit and rolled him an ambition a frame ago.
+                for _, t in ipairs({court.standing, court.ambition}) do
+                    if t[cqi] ~= nil then t[now], t[cqi] = t[cqi], nil end
+                end
+            else
+                IC.dismiss(faction_key, office_slug, true)
+                vacated = true
+            end
+        end
+    end
+    if vacated then IC.apply_office_bundles(faction_key) end
+end
+
+-- A WOUND GIVES A MAN A NEW CQI (measured 2026-12-07: 498 came back as 1083, the
+-- faction leader 130 as 1085); CharacterCreated for him follows in the same frame.
+IC._wounded = {}
+
+function IC.note_wound(faction_key, character)
+    local list = IC._wounded[faction_key] or {}
+    list[#list + 1] = {cqi = character:command_queue_index(),
+                       sub = character:character_subtype_key(),
+                       fn = character:get_forename(), sn = character:get_surname()}
+    IC._wounded[faction_key] = list
+end
+
+function IC.take_wound(faction_key, character)
+    local list = IC._wounded[faction_key]
+    if not list then return nil end
+    local sub, fn, sn = character:character_subtype_key(), character:get_forename(), character:get_surname()
+    for i = 1, #list do
+        local w = list[i]
+        if w.sub == sub and w.fn == fn and w.sn == sn then
+            table.remove(list, i)
+            return w.cqi
+        end
+    end
+    return nil
+end
+
+function IC.reborn(faction_key, old, new)
+    local court = IC.court(faction_key)
+    for _, t in ipairs({court.standing, court.ambition or {}}) do
+        if t[old] ~= nil then t[new], t[old] = t[old], nil end
+    end
+    for _, t in ipairs({court.offices, court.govs}) do
+        for k, cqi in pairs(t) do
+            if cqi == old then t[k] = new end
+        end
+    end
+    for _, l in pairs(court.last or {}) do
+        if l.cqi == old then l.cqi = new end
+    end
+    for _, c in pairs(court.claims or {}) do
+        for _, e in ipairs(c.list or {}) do
+            if e.cqi == old then e.cqi = new end
+        end
+    end
+    for _, v in pairs(court.votes or {}) do
+        if v.won and v.won[old] ~= nil then v.won[new], v.won[old] = v.won[old], nil end
+    end
+    for _, house in pairs(court.houses) do
+        if house.oath_mine == old then house.oath_mine = new end
+        if house.oath_theirs == old then house.oath_theirs = new end
+    end
+    local seeded = IC.seeded_lords(faction_key)
+    if seeded[old] then
+        seeded[old], seeded[new] = nil, true
+        IC.save_seeded_lords(faction_key, seeded)
+    end
+    if IC.agenda then
+        local a = IC.agenda(faction_key)
+        local moved = false
+        if a.demand and a.demand.cqi == old then a.demand.cqi, moved = new, true end
+        if a.demand and a.demand.was == old then a.demand.was, moved = new, true end
+        for _, o in pairs(a.offers or {}) do
+            if (o.kind == "backing" or o.kind == "troops") and tonumber(o.target) == old then
+                o.target, moved = new, true
+            end
+        end
+        if a.plot then
+            if a.plot.actor == old then a.plot.actor, moved = new, true end
+            if a.plot.target == old then a.plot.target, moved = new, true end
+        end
+        if moved then IC.save_agenda(faction_key) end
+    end
+    IC.save(faction_key)
+end
+
+-- WHO WAS ALREADY HERE. A confederation hands its men over BEFORE
+-- FactionJoinsConfederation fires (measured 2026-12-07: the host's list already
+-- held all four of Zhatan's), with no CharacterCreated, so the joiners are the
+-- men this court has neither counted at its turn nor seen born since.
+IC._known = {}
+
+function IC.know_all(faction)
+    local set = {}
+    local list = faction:character_list()
+    for i = 0, list:num_items() - 1 do
+        local man = list:item_at(i)
+        if man and not man:is_null_interface() then set[man:command_queue_index()] = true end
+    end
+    IC._known[faction:name()] = set
+    return set
+end
+
+function IC.know_courts()
+    local all = cm:model():world():faction_list()
+    for i = 0, all:num_items() - 1 do
+        local f = all:item_at(i)
+        if IC.runs_court(f) and not IC._known[f:name()] then IC.know_all(f) end
+    end
 end
 
 function IC.governor_active(faction_key, province_key)
@@ -6038,6 +6194,15 @@ function IC.dismantle(faction_key)
     IC.clear_gov_bundles(faction_key)
     -- AND ITS ARMIES' BUNDLES: no turn of this court will ever take them off.
     IC.apply_army_bundles(faction_key, true)
+    if IC.agenda and IC.agenda(faction_key).demand then IC.settle_demand(faction_key, "void") end
+    -- THE BOOK'S BANDS OUTLIVE THE COURT: a band fires once, and a court switched back on
+    -- would fire every one of them again. IC.book_tick reads them back.
+    local kept = {}
+    for k, n in pairs(court.book or {}) do kept[#kept + 1] = k .. ":" .. n end
+    if #kept > 0 then
+        table.sort(kept)
+        cm:set_saved_value(IC.BOOK_KEPT .. faction_key, table.concat(kept, "/"))
+    end
     IC.forget_court(faction_key)
     IC.say("IRON COURT: AI courts are off - " .. tostring(faction_key)
            .. "'s court taken off the map")
@@ -6944,7 +7109,12 @@ function IC.secede(faction_key, slug)
             IC.say("IRON COURT: " .. tostring(rebels) .. " now flies as "
                    .. tostring(flying))
         end
+    elseif rebels and waking and risen and risen ~= "" then
+        -- A HOUSE WOKEN UNDER ITS OWN BANNER with no party name drops a dead rising's
+        -- name, which IC.rebel_rename_all would otherwise put back on every load.
+        cm:set_saved_value("derpy_ic_risen_" .. rebels, "")
     end
+    if rebels then cm:set_saved_value(IC.RISING .. rebels, faction_key) end
 
     for i = 1, taking do
         local man = leavers[i]
@@ -7105,13 +7275,13 @@ function IC.splinter(faction_key)
     local house = court.houses[slug]
     house.weight = IC.TUNE.splinter_weight
     crown.weight = math.max(1, (crown.weight or 0) - IC.TUNE.splinter_weight)
-    -- AND THE SEATS ITS MEN HOLD. appoint credited the Crown, and dismiss
-    -- debits the party a man answers to now: without this the Crown keeps the
-    -- weight for good and the new party loses it twice.
+    court.seat_by = court.seat_by or {}
     for office_slug, cqi in pairs(court.offices) do
-        if IC.house_of_cqi(faction_key, cqi) == slug then
+        local paid = court.seat_by[office_slug] or IC.CROWN
+        if paid == IC.CROWN and IC.house_of_cqi(faction_key, cqi) == slug then
             crown.weight = math.max(1, crown.weight - IC.office_weight(office_slug, IC.CROWN, faction_key))
             house.weight = house.weight + IC.office_weight(office_slug, slug, faction_key)
+            court.seat_by[office_slug] = slug
         end
     end
     IC.move_loyalty(faction_key, IC.CROWN, IC.TUNE.loyalty_start - keep)
@@ -7210,14 +7380,15 @@ function IC.tick_secession(faction_key)
     return warned
 end
 
--- NOBODY IN IT AND NO PROVINCE TO TAKE: it dissolves instead, with a card.
+-- NO PROVINCE TO TAKE AND NOBODY IN IT, OR NO SETTLEMENT TO RISE IN (a horde court,
+-- or one that has lost its last town): it dissolves instead, with a card.
 -- Seceding, it would found a rebel faction with 0 provinces and 0 armies whose
 -- only act is to rename another rising's faction (when the pool is full) and
 -- start a war between the two.
 function IC.nothing_to_take(faction_key, slug)
+    if #(IC.defecting_provinces(faction_key, slug) or {}) > 0 then return false end
     local _, members = IC.party_lords(faction_key, slug)
-    if (members or 0) > 0 then return false end
-    return #(IC.defecting_provinces(faction_key, slug) or {}) == 0
+    return (members or 0) == 0 or IC.rebel_site(faction_key, nil) == nil
 end
 
 function IC.dissolve(faction_key, slug)
@@ -7916,6 +8087,10 @@ function IC.may_target(faction_key, plot_key, cqi)
     if IC.house_of_character(victim, faction_key) == IC.CROWN then
         return false, "own party"
     end
+    if plot_key == "provoke" and IC.TUNE.secession ~= false then
+        local left = IC.protected_for(faction_key, IC.house_of_character(victim, faction_key))
+        if left > 0 then return false, "sworn", left end
+    end
     if plot_key == "weregild" then
         local slug = IC.house_of_character(victim, faction_key)
         if #IC.grudges(faction_key, slug) == 0 then return false, "no grudge" end
@@ -8056,6 +8231,14 @@ function IC.provinces_of_house(faction_key, slug)
     return out
 end
 
+-- TOWARD ZERO: one point behind costs no more than one point ahead gains.
+function IC.plot_edge(faction_key, actor_cqi, target)
+    local steps = ((IC.standing(faction_key, actor_cqi) or 0)
+                   - (IC.standing(faction_key, tonumber(target)) or 0)) / 10
+    steps = steps >= 0 and math.floor(steps) or math.ceil(steps)
+    return steps * IC.TUNE.plot_chance_per_10
+end
+
 function IC.plot_chance(faction_key, plot_key, actor_cqi, target)
     if not IC.can_plot(faction_key, plot_key, actor_cqi, target) then
         return nil
@@ -8065,11 +8248,7 @@ function IC.plot_chance(faction_key, plot_key, actor_cqi, target)
     local base = IC.TUNE["plot_chance_" .. tostring(plot_key)]
     if not base then return nil end
     local edge = 0
-    if IC.plot_is_aimed(plot_key) then
-        local mine = IC.standing(faction_key, actor_cqi) or 0
-        local theirs = IC.standing(faction_key, tonumber(target)) or 0
-        edge = math.floor((mine - theirs) / 10) * IC.TUNE.plot_chance_per_10
-    end
+    if IC.plot_is_aimed(plot_key) then edge = IC.plot_edge(faction_key, actor_cqi, target) end
     local chance = base + edge
     if chance < IC.TUNE.plot_chance_min then chance = IC.TUNE.plot_chance_min end
     if chance > IC.TUNE.plot_chance_max then chance = IC.TUNE.plot_chance_max end
@@ -8126,8 +8305,9 @@ function IC.plot(faction_key, plot_key, actor_cqi, target)
         IC.move_loyalty(faction_key, against, IC.TUNE.plot_bribe_loyalty)
         local house = IC.house_of_victim(faction_key, cqi)
         -- THE COUNT, NOT THE INSULT: the outsider still sits in their seat, and
-        -- clearing the snub would announce it all over again.
-        if house then house.clock = 0 end
+        -- clearing the snub would announce it all over again. The pressure goes,
+        -- or a pressed party starts counting again next turn.
+        if house then house.clock, house.pressed = 0, nil end
     elseif plot_key == "discredit" then
         IC.add_standing(faction_key, cqi, -IC.TUNE.plot_discredit_standing)
         local house = IC.house_of_victim(faction_key, cqi)
@@ -8219,7 +8399,7 @@ function IC.plot(faction_key, plot_key, actor_cqi, target)
     elseif plot_key == "pledge" then
         IC.move_loyalty(faction_key, against, IC.TUNE.plot_pledge_loyalty)
         local house = IC.house_of_victim(faction_key, cqi)
-        if house then house.clock = 0 end
+        if house then house.clock, house.pressed = 0, nil end
         local crown = IC.court(faction_key).houses[IC.CROWN]
         if crown then
             crown.weight = math.max(1, (crown.weight or 0)
@@ -8678,9 +8858,21 @@ end
 -- saved in field 20, so a load never fires one again. (own, them): CA's five
 -- calls put the actor first and the faction whose regard moves second, so it
 -- is the named faction's regard for the court that falls.
+IC.BOOK_KEPT = "derpy_ic_book_kept_"
 function IC.book_tick(faction_key)
     local court = IC.court(faction_key)
     local bands, penalty = IC.TUNE.book_bands, IC.TUNE.book_penalty
+    local kept = cm:get_saved_value(IC.BOOK_KEPT .. faction_key)
+    if kept and kept ~= "" then
+        for _, pair in ipairs(split(kept, "/")) do
+            local b = split(pair, ":")
+            local n = tonumber(b[2])
+            if b[1] and n and n >= 1 then
+                court.book[b[1]] = math.max(court.book[b[1]] or 0, math.min(n, #bands))
+            end
+        end
+        cm:set_saved_value(IC.BOOK_KEPT .. faction_key, "")
+    end
     local fired = 0
     for _, e in ipairs(IC.book_list(faction_key, true)) do
         local had = court.book[e.key] or 0
@@ -8742,6 +8934,7 @@ function IC.turn(faction_key)
     IC.fade_renown(faction_key)
     IC.ensure_leaders(faction_key)
     IC.reconcile_governors(faction_key)
+    IC.reconcile_offices(faction_key)
     IC.tick_provinces(faction_key)
     IC.grow_governors(faction_key)
     IC.income(faction_key)
@@ -9594,6 +9787,8 @@ function IC.register()
             end
             return
         end
+        IC._wounded[faction:name()] = nil
+        IC.know_all(faction)
         IC.turn(faction:name())
     end, true)
     -- PEACE, TRADE OR AN ALLIANCE WITH A FACTION THE BOOK NAMES, from either
@@ -9662,13 +9857,8 @@ function IC.register()
         local host_key = host:name()
         IC.loaded(host_key)
         local before = {}
-        local own = host:character_list()
-        for i = 0, own:num_items() - 1 do
-            local man = own:item_at(i)
-            if man and not man:is_null_interface() then
-                before[man:command_queue_index()] = true
-            end
-        end
+        for cqi in pairs(IC._known[host_key] or IC.know_all(host)) do before[cqi] = true end
+        IC.know_all(host)
         -- READ BEFORE IT IS FORGOTTEN.
         local loyalty = IC.inherited_loyalty(host_key, joined:name())
         IC.forget_court(joined:name())
@@ -9684,6 +9874,12 @@ function IC.register()
         local faction_key = faction:name()
         if IC.runs_court(faction) then IC.loaded(faction_key) end
         IC.price_recruit(faction_key, character)
+        local known = IC._known[faction_key]
+        if known then known[character:command_queue_index()] = true end
+        if IC.runs_court(faction) then
+            local old = IC.take_wound(faction_key, character)
+            if old then IC.reborn(faction_key, old, character:command_queue_index()) end
+        end
         if IC.has_court(faction) and IC.court_rolled(faction_key) then
             -- A STARTING LORD (IC.seed_step) is born to the party he was made
             -- for, quietly: dealt elsewhere and swapped, he would show a Trait
@@ -9710,12 +9906,8 @@ function IC.register()
             -- always quiet.
             local quiet = IC.is_colonel(character)
             IC.stamp_origin(character, IC.origin_for(character, faction_key), quiet)
-            local bg = IC.deed_join(character, faction_key)
-            local culture, binding
-            if bg then
-                culture, binding = IC.culture_for(character, faction_key,
-                    IC.R(faction_key).PARTY_OF_BG[bg])
-            else
+            local bg, culture, binding = IC.deed_join(character, faction_key)
+            if not bg then
                 bg, culture, binding = IC.background_for(character, faction_key)
             end
             IC.stamp_bg(character, bg, quiet)
@@ -9736,6 +9928,10 @@ function IC.register()
             local man = IC.character_by_cqi(faction_key, cqi)
             if man then IC.raise_hired(faction_key, man) end
         end, 0.5)
+    end, true)
+
+    core:add_listener("ic_battle_new", "PendingBattle", true, function()
+        IC.battles_seen = {}
     end, true)
 
     core:add_listener("ic_battle", "CharacterCompletedBattle", true, function(context)
@@ -9862,7 +10058,12 @@ function IC.register()
     core:add_listener("ic_dead", "CharacterConvalescedOrKilled", true, function(context)
         local character = context:character()
         if not character or character:is_null_interface() then return end
-        if character:is_alive() ~= false then return end
+        if character:is_alive() ~= false then
+            if character:is_wounded() and IC.runs_court(character:faction()) then
+                IC.note_wound(character:faction():name(), character)
+            end
+            return
+        end
         local faction = character:faction()
         if not IC.runs_court(faction) then return end
         local faction_key = faction:name()
@@ -9880,11 +10081,7 @@ function IC.register()
                 -- AND ITS TERM: expire_terms walks held offices only, so a
                 -- dead man's term was never cleared out of the save.
                 court.terms[office_slug] = nil
-                if slug and court.houses[slug] then
-                    court.houses[slug].weight = math.max(1,
-                        court.houses[slug].weight
-                        - IC.office_weight(office_slug, slug, faction_key))
-                end
+                IC.seat_debit(faction_key, office_slug, slug)
             end
         end
         for province_key, holder in pairs(court.govs) do
@@ -10116,6 +10313,7 @@ function IC.first_tick()
             IC.war_snapshot(human[i], true)
         end
     end
+    IC.know_courts()
 end
 
 cm:add_first_tick_callback(function() IC.first_tick() end)

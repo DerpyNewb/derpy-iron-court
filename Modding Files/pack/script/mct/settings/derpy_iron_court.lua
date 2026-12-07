@@ -343,7 +343,7 @@ o_preset:add_option_set_callback(function(opt)
 end)
 core:add_listener("derpy_ic_mct_ready", "MctFinalized", true, function()
     relock(o_preset:get_finalized_setting())
-end, false)
+end, true)
 -- MCT'S load_game PUTS BACK EVERY LOCK THE SAVE WAS WRITTEN WITH, after this
 -- file has run, and older saves locked all seven switches.
 core:add_listener("derpy_ic_mct_loaded", "MctInitialized", true, function(context)

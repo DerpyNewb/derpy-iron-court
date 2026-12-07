@@ -269,9 +269,7 @@ end
 function IC.party_strike(faction_key, slug, move, actor, target, key, odds_div)
     local cost = IC.plot_cost(move, faction_key)
     local base = T["plot_chance_" .. move] or 0
-    local edge = math.floor((IC.standing(faction_key, actor)
-                             - IC.standing(faction_key, target)) / 10)
-                 * T.plot_chance_per_10
+    local edge = IC.plot_edge(faction_key, actor, target)
     local chance = math.max(T.plot_chance_min,
                             math.min(T.plot_chance_max, base + edge))
     if odds_div then
@@ -1162,6 +1160,7 @@ function IC.accept_offer(faction_key, slug)
         IC.add_standing(faction_key, tonumber(o.target), o.n)
     elseif o.kind == "calm" then
         court.houses[o.target].clock = 0
+        court.houses[o.target].pressed = nil
         IC.move_loyalty(faction_key, o.target, o.n)
     elseif o.kind == "troops" then
         local lord = IC.character_by_cqi(faction_key, tonumber(o.target))

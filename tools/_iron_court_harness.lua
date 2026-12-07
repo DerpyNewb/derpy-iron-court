@@ -926,7 +926,17 @@ cm = {
     end,
     set_saved_value = function(_, k, v) saved[k] = v end,
     get_saved_value = function(_, k) return saved[k] end,
-    model = function() return {turn_number = function() return turn end} end,
+    model = function()
+        return {turn_number = function() return turn end, world = function()
+            return {faction_list = function()
+                local keys = {}
+                for k in pairs(factions) do keys[#keys + 1] = k end
+                table.sort(keys)
+                return {num_items = function() return #keys end,
+                        item_at = function(_, i) return factions[keys[i + 1]] end}
+            end}
+        end}
+    end,
     -- THE DORMANT FACTIONS ARE ALWAYS THERE. A live campaign answers a real
     -- interface for wh3_dlc23_chd_chaos_dwarfs_qb1 and its three siblings (dead,
     -- no regions, no armies) whether or not anything has touched them, and it
@@ -1830,6 +1840,234 @@ check("a confederation brands the men who arrived, and nobody else", function()
     end)
     cm.callback = was_callback
     assert(ok, err)
+end)
+
+check("a confederation whose men are already here still takes its seat", function()
+    IC.state = {}
+    factions = {}
+    IC._known = {}
+    local mine = make_character(840, ANY_SEAT, nil, nil)
+    local men = {mine}
+    local host = make_faction(F, IC.CHD_SUBCULTURE, men, {"prov_a"})
+    local joined = make_faction("wh3_dlc23_chd_zhatan", IC.CHD_SUBCULTURE, {}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.register()
+    core.listeners["ic_turn"]({faction = function() return host end})
+    local recruit = make_character(839, ANY_SEAT, nil, nil)
+    recruit._faction = host
+    men[#men + 1] = recruit
+    core.listeners["ic_born"]({character = function() return recruit end})
+    local had_recruit = IC.origin_of_character(recruit)
+    men[#men + 1] = make_character(841, ANY_SEAT, nil, nil)
+    men[#men + 1] = make_character(842, ANY_SEAT, nil, nil)
+    local second_slug, second_key
+    for i = 1, #IC.ORIGINS do
+        local o = IC.ORIGINS[i]
+        if o.faction and o.faction ~= F and o.slug ~= "zhatan" and not second_key then
+            second_slug, second_key = o.slug, o.faction
+        end
+    end
+    local second = make_faction(second_key, IC.CHD_SUBCULTURE, {}, {})
+    local was_callback = cm.callback
+    cm.callback = function() end
+    local ok, err = pcall(function()
+        core.listeners["ic_confed"]({
+            confederation = function() return host end,
+            faction = function() return joined end,
+        })
+        assert(IC.origin_of_character(men[3]) == "zhatan",
+            "a joiner already in the list came out of "
+            .. tostring(IC.origin_of_character(men[3])))
+        assert(IC.origin_of_character(mine) == nil, "the host's own man was branded")
+        assert(IC.origin_of_character(recruit) == had_recruit,
+            "a lord recruited this turn was branded " .. tostring(IC.origin_of_character(recruit)))
+        assert(IC.court(F).houses["zhatan"], "the confederated bloc took no seat")
+        men[#men + 1] = make_character(845, ANY_SEAT, nil, nil)
+        core.listeners["ic_confed"]({
+            confederation = function() return host end,
+            faction = function() return second end,
+        })
+        assert(IC.origin_of_character(men[#men]) == second_slug,
+            "the second confederation's man came out of " .. tostring(IC.origin_of_character(men[#men])))
+        assert(IC.origin_of_character(men[3]) == "zhatan",
+            "a second confederation the same turn rebranded the first one's man as "
+            .. tostring(IC.origin_of_character(men[3])))
+    end)
+    cm.callback = was_callback
+    IC._known = {}
+    assert(ok, err)
+end)
+
+check("a wounded man keeps his standing, ambition, office and province", function()
+    IC.state = {}
+    factions = {}
+    IC._wounded = {}
+    local old = make_character(50, ANY_SEAT, "crown", "prov_a")
+    old._forename, old._surname = "names_name_1", "names_name_2"
+    local list = {old}
+    make_faction(F, IC.CHD_SUBCULTURE, list, {"prov_a"})
+    IC.add_house(F, "crown")
+    endow(F)
+    assert(IC.assign_governor(F, "prov_a", 50), "the fixture could not post him")
+    local court = IC.court(F)
+    court.standing[50] = 77
+    court.ambition = court.ambition or {}
+    court.ambition[50] = "fixture_ambition"
+    court.offices["fixture_office"] = 50
+    old._wounded = true
+    table.remove(list, 1)
+    core.listeners["ic_dead"]({character = function() return old end})
+    local new = make_character(51, ANY_SEAT, "crown", "prov_a")
+    new._forename, new._surname = "names_name_1", "names_name_2"
+    new._faction = old._faction
+    list[1] = new
+    core.listeners["ic_born"]({character = function() return new end})
+    IC.reconcile_governors(F)
+    court = IC.court(F)
+    assert(court.govs["prov_a"] == 51, "the province went with the old cqi: "
+        .. tostring(court.govs["prov_a"]))
+    assert(court.standing[51] == 77, "standing after the wound is "
+        .. tostring(court.standing[51]))
+    assert(court.ambition[51] == "fixture_ambition", "the ambition was rerolled: "
+        .. tostring(court.ambition[51]))
+    assert(court.offices["fixture_office"] == 51, "the office kept the old cqi")
+    assert(court.standing[50] == nil, "the old cqi still holds standing")
+    court.offices["fixture_office"] = nil
+end)
+
+check("a wound leaves an open province demand and a backing offer standing", function()
+    IC.state = {}
+    IC.agenda_state = {}
+    factions = {}
+    IC._wounded = {}
+    local old = make_character(50, ANY_SEAT, "crown", "prov_a")
+    old._forename, old._surname = "names_name_1", "names_name_2"
+    local asker = make_character(60, ANY_SEAT, "forge", nil)
+    local list = {old, asker}
+    make_faction(F, IC.CHD_SUBCULTURE, list, {"prov_a"})
+    IC.add_house(F, "crown")
+    IC.add_house(F, "forge")
+    endow(F)
+    assert(IC.assign_governor(F, "prov_a", 50), "the fixture could not post him")
+    local a = IC.agenda(F)
+    a.demand = {slug = "forge", kind = "gov", cqi = 60, key = "prov_a", was = 50,
+                ends = cm:model():turn_number() + 5}
+    a.offers.forge = {kind = "backing", n = 1, target = "50",
+                      ends = cm:model():turn_number() + 5}
+    local before = IC.demand_state(F, a.demand)
+    old._wounded = true
+    table.remove(list, 1)
+    core.listeners["ic_dead"]({character = function() return old end})
+    local new = make_character(51, ANY_SEAT, "crown", "prov_a")
+    new._forename, new._surname = "names_name_1", "names_name_2"
+    new._faction = old._faction
+    table.insert(list, 1, new)
+    core.listeners["ic_born"]({character = function() return new end})
+    local after = IC.demand_state(F, a.demand)
+    local offer_ok, why = IC.can_accept_offer(F, "forge")
+    a.demand, a.offers.forge = nil, nil
+    assert(after == before, "a wound turned the demand from " .. tostring(before)
+        .. " to " .. tostring(after))
+    assert(offer_ok, "a wound voided the backing offer: " .. tostring(why))
+end)
+
+check("a reborn man takes every record the court keeps under his old cqi", function()
+    IC.state = {}
+    IC.agenda_state = {}
+    factions = {}
+    local man = make_character(70, ANY_SEAT, "crown", nil)
+    make_faction(F, IC.CHD_SUBCULTURE, {man}, {"prov_a"})
+    IC.add_house(F, "crown")
+    IC.add_house(F, "forge")
+    endow(F)
+    local court = IC.court(F)
+    court.last = {fixture = {cqi = 70, turn = 1}}
+    court.claims = {prov_a = {ends = 99, list = {{slug = "forge", cqi = 70, why = "fixture"}}}}
+    court.votes = {fixture = {option = "fixture", won = {[70] = "aye"}, push = {}}}
+    court.houses.forge.oath_mine, court.houses.forge.oath_theirs = 70, 70
+    IC.save_seeded_lords(F, {[70] = true})
+    local a = IC.agenda(F)
+    a.demand = {slug = "forge", kind = "gov", cqi = 70, key = "prov_a", was = 70, ends = 99}
+    a.plot = {slug = "forge", move = "fixture", actor = 70, target = 70, turn = 1}
+    a.offers.forge = {kind = "troops", n = 1, target = 70, ends = 99}
+    local ok, err = pcall(IC.reborn, F, 70, 71)
+    if not ok then a.demand, a.plot, a.offers.forge = nil, nil, nil error(err, 0) end
+    local got = {
+        last = court.last.fixture.cqi, claim = court.claims.prov_a.list[1].cqi,
+        vote = court.votes.fixture.won[71], oath_mine = court.houses.forge.oath_mine,
+        oath_theirs = court.houses.forge.oath_theirs,
+        seeded = IC.seeded_lords(F)[71], demand = a.demand.cqi, was = a.demand.was,
+        actor = a.plot.actor, target = a.plot.target, troops = tonumber(a.offers.forge.target),
+    }
+    a.demand, a.plot, a.offers.forge = nil, nil, nil
+    local want = {last = 71, claim = 71, vote = "aye", oath_mine = 71, oath_theirs = 71,
+                  seeded = true, demand = 71, was = 71, actor = 71, target = 71, troops = 71}
+    for k, v in pairs(want) do
+        assert(got[k] == v, k .. " is " .. tostring(got[k]) .. " after the rebirth, not " .. tostring(v))
+    end
+    assert(court.votes.fixture.won[70] == nil, "the old cqi still holds a bought vote")
+    assert(not IC.seeded_lords(F)[70], "the old cqi is still a seeded lord")
+    court.last, court.claims, court.votes = {}, {}, {}
+end)
+
+check("a court snapshots who is here at the first tick, AI courts too", function()
+    IC.state = {}
+    factions = {}
+    IC._known = {}
+    local men = {make_character(860, ANY_SEAT, nil, nil)}
+    local host = make_faction(F, IC.CHD_SUBCULTURE, men, {"prov_a"})
+    local joined = make_faction("wh3_dlc23_chd_zhatan", IC.CHD_SUBCULTURE, {}, {})
+    IC.add_house(F, IC.CROWN)
+    local saved_model, saved_human = cm.model, cm.get_human_factions
+    local turn_fn = saved_model().turn_number
+    cm.model = function()
+        return {turn_number = turn_fn, world = function()
+            return {faction_list = function()
+                return {num_items = function() return 1 end,
+                        item_at = function() return host end}
+            end}
+        end}
+    end
+    cm.get_human_factions = function() return {} end
+    local was_callback = cm.callback
+    cm.callback = function() end
+    local ok, err = pcall(function()
+        IC.first_tick()
+        men[#men + 1] = make_character(861, ANY_SEAT, nil, nil)
+        core.listeners["ic_confed"]({
+            confederation = function() return host end,
+            faction = function() return joined end,
+        })
+        assert(IC.court(F).houses["zhatan"],
+            "an AI court confederating before its first turn start seated nobody")
+    end)
+    cm.model, cm.get_human_factions, cm.callback = saved_model, saved_human, was_callback
+    IC._known = {}
+    assert(ok, err)
+end)
+
+check("a stranger of the same subtype born after a wound is not mistaken for him",
+function()
+    IC.state = {}
+    factions = {}
+    IC._wounded = {}
+    local old = make_character(52, ANY_SEAT, "crown", nil)
+    old._forename, old._surname = "names_name_1", "names_name_2"
+    local list = {old}
+    make_faction(F, IC.CHD_SUBCULTURE, list, {"prov_a"})
+    IC.add_house(F, "crown")
+    endow(F)
+    IC.court(F).standing[52] = 77
+    old._wounded = true
+    table.remove(list, 1)
+    core.listeners["ic_dead"]({character = function() return old end})
+    local other = make_character(53, ANY_SEAT, nil, nil)
+    other._forename, other._surname = "names_name_3", "names_name_2"
+    other._faction = old._faction
+    list[1] = other
+    core.listeners["ic_born"]({character = function() return other end})
+    assert(IC.court(F).standing[53] ~= 77, "a stranger inherited the wounded man's standing")
+    IC._wounded = {}
 end)
 
 check("a confederation takes a seat when its men arrive", function()
@@ -5154,9 +5392,9 @@ end)
 
 check("a secession is written into the court's record", function()
     local court = angry_court()
-    -- A MAN IN IT: a party of nobody with no province to take dissolves instead,
-    -- and records "dissolve" (see its own check).
-    make_faction(F, IC.CHD_SUBCULTURE, {make_character(4190, ANY_SEAT, "legion")}, {})
+    -- A MAN IN IT AND A TOWN TO RISE IN: a party of nobody with no province to take
+    -- dissolves instead, and so does one with no settlement anywhere to rise in.
+    make_faction(F, IC.CHD_SUBCULTURE, {make_character(4190, ANY_SEAT, "legion")}, {"prov_home"})
     for _ = 1, IC.TUNE.secede_turns + 4 do
         IC.tick_secession(F)
         if not court.houses.legion then break end
@@ -14668,6 +14906,24 @@ check("a rebellion joining one already running crowns nobody", function()
     end
 end)
 
+check("a co-op partner's dead hall is never woken as a rising", function()
+    party_of(1, 0)
+    every_faction_risen()
+    local partner
+    for i = 1, #IC.ORIGINS do
+        local key = IC.ORIGINS[i].faction
+        if key and key ~= F then partner = key break end
+    end
+    rebel_alive[partner] = false
+    local was = cm.get_human_factions
+    cm.get_human_factions = function() return {F, partner} end
+    local ok, key = pcall(IC.rebel_faction, F)
+    cm.get_human_factions = was
+    rebel_alive = {}
+    assert(ok, key)
+    assert(key ~= partner, "the rising woke " .. tostring(partner) .. ", a human player's faction")
+end)
+
 check("the army that wakes a dormant faction still takes its throne", function()
     -- AND NOT false EVERYWHERE, which is the other way to get this wrong: a dormant
     -- faction woken with make_faction_leader = false has a leader INVENTED for it,
@@ -15128,8 +15384,13 @@ check("a seat a split carries into the new party carries its weight with it", fu
     crown.loyalty = IC.TUNE.splinter_loyalty - 1
     local slug = split_out(F)
     assert(slug == "chain", "the court split into " .. tostring(slug) .. ", so this proves nothing")
-    IC.dismiss(F, "chains", true)
     local sw = IC.TUNE.splinter_weight
+    -- MID-TERM, not only after: the seat's weight is the new party's while he sits in it.
+    assert(crown.weight == 100 - sw,
+        "the Crown still carries a seat its man took to the new party: " .. crown.weight)
+    assert(IC.court(F).houses.chain.weight == sw + IC.office_weight("chains", "chain", F),
+        "the new party does not carry the seat its man holds: " .. IC.court(F).houses.chain.weight)
+    IC.dismiss(F, "chains", true)
     assert(crown.weight == 100 - sw,
         "the Crown kept the weight of a seat that left it: " .. crown.weight
         .. ", not " .. (100 - sw))
@@ -20465,9 +20726,12 @@ check("backing, calm and troops each deliver", function()
     assert(court.standing[302] == 200, "the backing gave " .. court.standing[302])
 
     court.houses["legion"].clock = 3
+    court.houses["legion"].pressed = true
     IC.agenda(F).offers.forge = {kind = "calm", n = 10, target = "legion", ends = 13}
     assert(IC.accept_offer(F, "forge"))
     assert(court.houses["legion"].clock == 0, "the countdown still runs")
+    assert(court.houses["legion"].pressed == nil,
+        "calm stopped the count and left the party pressed, so it starts again next turn")
     -- +10 calm, then the envy every other party pays.
     assert(court.houses["legion"].loyalty
            == 20 - IC.TUNE.party_offer_envy + 10 - IC.TUNE.party_offer_envy,
@@ -21897,6 +22161,29 @@ check("the MCT page never asks the campaign anything while the game loads", func
     assert(ok, tostring(err))
     assert(#touched == 0, "the MCT page called cm:" .. table.concat(touched, ", cm:")
         .. " while loading - the model does not exist yet")
+end)
+
+check("switching Dwarf courts on mid-campaign counts who is in each", function()
+    IC.state = {}
+    factions = {}
+    IC._known = {}
+    local key = "wh_main_dwf_karak_kadrin"
+    make_faction(key, IC.RACES.dwf.subculture, {make_character(880, ANY_SEAT, nil, nil)}, {})
+    IC.TUNE.dwarf_courts = false
+    local ok, err = pcall(with_mct, stub_mct({dwarf_courts = true}), function()
+        IC.refresh_live_tune()
+        assert(IC._known[key] and IC._known[key][880],
+            "a Dwarf court switched on has no snapshot until its next turn start")
+    end)
+    IC._known = {}
+    assert(ok, err)
+end)
+
+check("the MCT relock answers every Finalize, not just the first", function()
+    load_mct_file(false)
+    core.listeners["derpy_ic_mct_ready"]({})
+    assert(core.listeners["derpy_ic_mct_ready"],
+        "the MctFinalized listener was gone after its first fire")
 end)
 
 check("closing MCT after leaving this page does not throw, and every lock still holds", function()
@@ -29761,7 +30048,13 @@ check("a man who stops being free, or a province lost, between the draw and the 
         assert(ICUI.gm_pick_sel == nil, "a redraw kept a man no longer free chosen")
         assert(panel.children.ic_gm_ok.disabled == true, "the check stays live for a man no longer free")
         ICUI.gm_pick_sel = 3431
-        map_click("ic_gm_ok")
+        -- NOTHING LEAVES THE MACHINE: in multiplayer a stale order goes to every player.
+        local real_send, orders = ICUI.send, {}
+        ICUI.send = function(_, op, arg) orders[#orders + 1] = op .. ":" .. tostring(arg) return true end
+        local ok, err = pcall(map_click, "ic_gm_ok")
+        ICUI.send = real_send
+        if not ok then error(err, 0) end
+        assert(#orders == 0, "a click on a man no longer free sent " .. table.concat(orders, ", "))
         assert(IC.court(F).govs.prov_a == nil, "a man no longer free was appointed")
         assert(ICUI.gm_pick_sel == nil and ICUI.gm_live_page() == "picker", "the stale choice was kept, or the picker shut")
         IC.court(F).govs.prov_b = nil
@@ -35384,6 +35677,35 @@ check("book: the tooltip names every faction the Book remembers, whatever it car
     end)
 end)
 
+check("Dwarf courts switched off and on again do not fire the Book's bands a second time", function()
+    book_world(5000, {})
+    local values = {}
+    for k, v in pairs(IC.TUNE_DEFAULTS) do values[k] = v end
+    with_mct(stub_mct(values), function()
+        IC.register()
+        local function tick(t)
+            turn = t
+            core.listeners["ic_turn"]({faction = function() return factions[BK] end})
+        end
+        local function fired()
+            local n = 0
+            for _, b in ipairs(bonuses) do if b.b == SK then n = n + 1 end end
+            return n
+        end
+        tick(70)
+        assert(fired() == 3, "the fixture fired " .. fired() .. " bands, not 3")
+        values.dwarf_courts = false
+        core.listeners["ic_live_tune"]({})
+        tick(71)
+        assert((saved["derpy_ic_" .. BK] or "") == "", "the court was not taken off")
+        values.dwarf_courts = true
+        core.listeners["ic_live_tune"]({})
+        tick(72)
+        assert(fired() == 3, "Skryre's regard for the hold was cut " .. fired()
+            .. " times for the same 5000 grudge points: every band fired again")
+    end)
+end)
+
 end -- BOOK
 
 -- BOTH RACES IN ONE CAMPAIGN. A Chaos Dwarf court and a Dwarf court tick side
@@ -40685,6 +41007,16 @@ check("panel: the council picker", function()
         ICUI.refresh()
         assert(P.rows(panel)[1].d == "" and plain(panel.children.ic_hdr_d.text) == "",
             "Send Diplomats grew the council's column")
+        local real_project = IC.law_project
+        IC.law_project = function() return {aye = 0, nay = 0, abstain = 0} end
+        ICUI.pick = {kind = "diplomats_faction", plot = "council"}
+        local ok2, err2 = pcall(ICUI.refresh)
+        IC.law_project = real_project
+        assert(ok2, err2)
+        local empty = {}
+        for _, r in ipairs(P.rows(panel)) do empty[r.a] = r end
+        assert(not string.find(empty["Karak Izor"].d, "0%", 1, true),
+            "a court with no influence reads " .. tostring(empty["Karak Izor"].d))
     end)
     P.done()
     assert(ok, err)
@@ -41310,6 +41642,654 @@ check("the card is shut for a removal and opened after the last one", function()
     end)
     cm.force_remove_trait, cm.callback, IC._seeding = remove, saved_cb, {}
     assert(ok, err)
+end)
+
+-- EDGE CASES FOUND BY THE 2026-12-06 REVIEW, each watched failing on build 663B65C0.
+check("switching Dwarf courts off withdraws the player's open demand mission", function()
+    local DK = "wh_main_dwf_karak_kadrin"
+    local values = {}
+    for k, v in pairs(IC.TUNE_DEFAULTS) do values[k] = v end
+    with_mct(stub_mct(values), function()
+        IC.state, IC.agenda_state = {}, {}
+        saved["derpy_ic_" .. DK], saved["derpy_ic_agenda_" .. DK] = nil, nil
+        turn = 30
+        cm.get_human_factions = function() return {DK} end
+        local men = {make_character(9601, ANY_SEAT, IC.CROWN), make_character(9602, ANY_SEAT, nil)}
+        make_faction(DK, IC.RACES.dwf.subculture, men, {"dk_prov"})
+        IC.add_house(DK, IC.CROWN)
+        IC.add_house(DK, "legion")
+        IC.save(DK)
+        missions_issued, missions_closed = {}, {}
+        assert(IC.issue_demand(DK, "legion", {kind = "gov", cqi = 9602, key = "dk_prov", was = 0}),
+            "the fixture's demand was not issued")
+        assert(#missions_issued == 1, "the fixture issued " .. #missions_issued .. " missions")
+        IC.register()
+        values.dwarf_courts = false
+        core.listeners["ic_live_tune"]({})
+        turn = 31
+        core.listeners["ic_turn"]({faction = function() return factions[DK] end})
+        assert((saved["derpy_ic_" .. DK] or "") == "", "the court was not taken off")
+        local withdrawn = false
+        for _, m in ipairs(missions_closed) do
+            if m.faction == DK and m.key == IC.DEMAND_KEYS.gov then withdrawn = true end
+        end
+        cm.get_human_factions = function() return {F} end
+        assert(withdrawn, "the court is gone but its demand mission "
+            .. IC.DEMAND_KEYS.gov .. " is still open in the player's objectives")
+    end)
+end)
+
+DW.check("a confederated Dwarf hold's governor pin and name plate draw art that ships", function()
+    local court = DW.court(true)
+    local hold
+    for _, o in ipairs(IC.R(DW.KK).ORIGINS) do
+        if o.faction and o.faction ~= DW.KK then hold = o.slug break end
+    end
+    IC.add_house(DW.KK, hold)
+    court.houses[hold].confed = true
+    local king = make_character(9900, ANY_SEAT, IC.CROWN, nil)
+    local g = make_character(9911, ANY_SEAT, nil, nil, nil, "dwf_" .. hold)
+    local f = make_faction(DW.KK, "wh_main_sc_dwf_dwarfs", {king, g}, {"dk_prov"})
+    f._leader = king
+    court.govs["dk_prov"] = 9911
+    assert(IC.house_of_cqi(DW.KK, 9911) == hold, "the fixture's governor sits with "
+        .. tostring(IC.house_of_cqi(DW.KK, 9911)) .. ", not the confederated " .. hold)
+    with_fake_govmap(function(hud, panel, extra, holder)
+        ICUI.view = "govs"
+        ICUI.pick = nil
+        ICUI.open()
+        local pin, plate = gm_pin(holder, 1), gm_name(holder, 1)
+        assert(pin and plate, "no pin was drawn for the governed province")
+        for what, path in pairs({ring = pin.images[ICUI.GP_PARTY], wash = plate.images[ICUI.GN_WASH]}) do
+            local fh = io.open("Modding Files/pack/" .. tostring(path), "rb")
+            assert(fh, "the " .. what .. " of " .. hold .. "'s governor is " .. tostring(path)
+                .. ", which no file ships: the engine draws a blank square there")
+            fh:close()
+        end
+        ICUI.close(true)
+    end, {1920, 1080}, "dwf")
+end)
+
+check("governments switched off then on in MCT put the government's bundle back at once", function()
+    local was_on = IC.governments_on
+    IC.governments_on = IC_REAL_GOVERNMENTS_ON
+    local values = {preset = "default"}
+    for k, v in pairs(IC.TUNE_DEFAULTS) do if type(v) == "boolean" then values[k] = v end end
+    local ok, err = pcall(with_mct, stub_mct(values), function()
+        with_frozen({}, function()
+            gov_court({crown = 10, forge = 60}, "forge")
+            IC.save(F)
+            IC.apply_gov_bundle(F)
+            local key = IC.gov_bundle("forge")
+            assert(applied[key], "the fixture wore no government bundle")
+            IC.register()
+            values.governments = false
+            core.listeners["ic_live_tune"]({})
+            assert(not applied[key], "switching governments off left the bundle on")
+            values.governments = true
+            core.listeners["ic_live_tune"]({})
+            assert(IC.tune(F, "governor_income") ~= IC.TUNE.governor_income,
+                "the fixture's government bends nothing, so this proves nothing")
+            assert(applied[key], "governments are back on and the Forge's rule already bends "
+                .. "the court (governor_income " .. IC.tune(F, "governor_income") .. "), but its "
+                .. "effect bundle " .. key .. " stays off until the next turn start")
+        end)
+    end)
+    IC.governments_on = was_on
+    gov_done()
+    assert(ok, err)
+end)
+
+check("a house risen under its own banner holds no war council", function()
+    -- A confederated house's party walks out and rises as its own faction
+    -- (IC.rebel_faction_for), which is a rising exactly as a pool faction is.
+    legend_court()
+    local rebels = IC.rebel_faction_for(F, "azgorh")
+    IC.secede(F, "azgorh")
+    assert(rebel_alive[rebels], "the fixture never woke the house, so this proves nothing")
+    local pool = IC.R(F).REBEL_POOL[1]
+    assert(IC.council_for(pool) == false, "fixture: a pool rising holds a council")
+    assert(IC.council_for(rebels) == false,
+        rebels .. " rose from " .. F .. " and may still hold a war council")
+    -- AND NO COURT MAY VOTE A WAR ON IT, as on a pool rising.
+    assert(IC.is_rising(rebels), rebels .. " rose and is not counted a rising")
+    factions[F]._met = {rebels}
+    -- THE REBEL STUB IS BARE: these three are false of a real rising too.
+    local them = cm:get_faction(rebels)
+    for _, m in ipairs({"is_human", "is_rebel", "is_quest_battle_faction"}) do
+        them[m] = them[m] or function() return false end
+    end
+    them.subculture = function() return "wh_main_sc_rebels_stub" end
+    local was = factions[rebels]
+    factions[rebels] = them
+    local _ok, why = IC.war_candidate(F, rebels)
+    factions[rebels] = was
+    assert(why == "rebel", "a court may name " .. rebels .. " for a war vote: " .. tostring(why))
+end)
+
+check("a house rising under its own banner does not wear a dead rising's name", function()
+    -- THE POOL IS FULL, so the Legion party's secession wakes the dead Legion of
+    -- Azgorh (confederated into F) and names it after the Legion party. That
+    -- rising is beaten. Later the Azgorh house itself walks out and rises under
+    -- its own banner: it must fly its own name, not the beaten party's.
+    legend_court()
+    IC.add_house(F, "legion")
+    IC.name_party(F, "legion")
+    local stale = IC.party_name(F, "legion")
+    local azgorh = IC.faction_for_origin("azgorh")
+    for i = 1, #IC.REBEL_POOL do rebel_alive[IC.REBEL_POOL[i]] = true end
+    for i = 1, #IC.ORIGINS do
+        local k = IC.ORIGINS[i].faction
+        if k and k ~= azgorh then rebel_alive[k] = true end
+    end
+    local first = IC.rebel_faction_for(F, "legion")
+    assert(first == azgorh, "fixture: the full pool woke " .. tostring(first))
+    IC.secede(F, "legion")
+    assert(cm:get_saved_value("derpy_ic_risen_" .. azgorh) == stale,
+        "fixture: the woken house was not named after the Legion party")
+    rebel_alive[azgorh] = false
+    local again, waking = IC.rebel_faction_for(F, "azgorh")
+    assert(again == azgorh and waking, "fixture: the house did not rise under its own banner")
+    IC.secede(F, "azgorh")
+    renames = {}
+    IC.rebel_rename_all()
+    for _, r in ipairs(renames) do
+        assert(not (r.key == azgorh and r.name == stale),
+            "on load the Legion of Azgorh, risen under its own banner, is named '"
+            .. stale .. "' after a party of another rising")
+    end
+end)
+
+
+check("a lord drawn into the Dwarf Legion by its renown is a Slayer when he is Kadrin", function()
+    local DF = "wh_main_dwf_dwarfs"
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = IC.TUNE.grace_turns + 5
+    local saved_h = cm.get_human_factions
+    cm.get_human_factions = function() return {DF} end
+    local ok, err = pcall(function()
+        local lord = make_character(9901, ANY_SEAT, nil)
+        make_faction(DF, IC.RACES.dwf.subculture, {lord}, {})
+        IC.add_house(DF, IC.CROWN)
+        IC.add_house(DF, "temple")
+        local court = IC.court(DF)
+        court.renown, court.renown_got = {legion = IC.TUNE.renown_join_line}, {}
+        assert(IC.court_rolled(DF), "fixture court is not rolled")
+        IC.register()
+        -- every roll answers 1: the culture roll lands on the Legion's main culture, Kadrin.
+        rng({1, 1, 1, 1, 1, 1})
+        core.listeners["ic_born"]({character = function() return lord end})
+        assert(court.houses.legion, "the Legion was not drawn in")
+        local culture = IC.culture_of_character(lord)
+        local bg = IC.bg_of_character(lord)
+        assert(IC.R(DF).PARTY_OF_BG[bg] == "legion", "he was dealt " .. tostring(bg))
+        assert(culture == "kadrin", "the draw landed on Kadrin and he wears " .. tostring(culture))
+        assert(culture ~= "kadrin" or bg == "slayer",
+            "a Kadrin man drawn into the Legion by its deeds wears " .. tostring(bg) .. ", not the Slayer")
+    end)
+    cm.get_human_factions = saved_h
+    rng(nil)
+    if not ok then error(err, 0) end
+end)
+
+check("a seat-holder who comes back under a new cqi keeps his seat and leaves no ghost behind", function()
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = 10
+    local zhaak = make_character(1, ANY_SEAT, "forge")
+    local other = make_character(2, ANY_SEAT, "legion")
+    local f = make_faction(F, IC.CHD_SUBCULTURE, {zhaak, other}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "forge")
+    IC.add_house(F, "legion")
+    endow(F)
+    local base = IC.court(F).houses.forge.weight
+    assert(IC.appoint(F, "forge", 1), "the appointment should take")
+    assert(IC.court(F).houses.forge.weight > base, "the seat added no weight")
+    -- THE HARNESS'S OWN WOUND (seeding()): same man, traits kept, a NEW cqi, still listed.
+    local back = make_character(1001, ANY_SEAT, nil)
+    for t in pairs(zhaak._traits) do back._traits[t] = true end
+    back._faction = f
+    f._characters[1] = back
+    local title = IC.office_trait("forge", F)
+    assert(back:has_trait(title), "fixture: the title did not come back with him")
+    IC.court(F).standing[1] = 345
+    -- WHAT IC.turn DOES before anything reads a seat this turn.
+    IC.reconcile_offices(F)
+    assert(IC.court(F).offices.forge == 1001, "the seat was not moved to his new cqi")
+    assert(IC.court(F).standing[1001] == 345 and IC.court(F).standing[1] == nil,
+        "his influence stayed on the old cqi: " .. tostring(IC.court(F).standing[1001]))
+    local bad = {}
+    local _terms, snub = IC.loyalty_terms(F, "forge")
+    if snub ~= nil then bad[#bad + 1] = "the Forgewrights are snubbed over their own man's seat (" .. tostring(snub) .. ")" end
+    for _, cand in ipairs(IC.candidates(F)) do
+        if cand.cqi == 1001 and not cand.busy then bad[#bad + 1] = "the seat-holder reads as free for another post" end
+    end
+    turn = 10 + IC.TUNE.term_turns
+    assert(IC.expire_terms(F) == 1, "the term did not end")
+    if IC.court(F).houses.forge.weight ~= base then
+        bad[#bad + 1] = "the expired seat's weight stayed on the Forge: " .. IC.court(F).houses.forge.weight .. " vs " .. base
+    end
+    if back:has_trait(title) then bad[#bad + 1] = "he still wears the title of a seat he no longer holds" end
+    assert(#bad == 0, table.concat(bad, "; "))
+end)
+
+check("whole turns: a wounded seat-holder's seat weight never comes off his party", function()
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = 10
+    local zhaak = make_character(1, ANY_SEAT, "forge")
+    local other = make_character(2, ANY_SEAT, "legion")
+    local f = make_faction(F, IC.CHD_SUBCULTURE, {zhaak, other}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "forge")
+    IC.add_house(F, "legion")
+    endow(F)
+    local base = IC.court(F).houses.forge.weight
+    assert(IC.appoint(F, "forge", 1), "the appointment should take")
+    local back = make_character(1001, ANY_SEAT, nil)
+    for t in pairs(zhaak._traits) do back._traits[t] = true end
+    back._faction = f
+    f._characters[1] = back
+    turn = 11
+    IC.turn(F)
+    assert(IC.court(F).offices.forge == 1001,
+        "a turn went by and the seat is still held by the cqi he lost: " .. tostring(IC.court(F).offices.forge))
+    for t = 12, 10 + IC.TUNE.term_turns + 1 do
+        turn = t
+        IC.turn(F)
+    end
+    local seats = {}
+    for o, c in pairs(IC.court(F).offices) do seats[#seats + 1] = o .. "=" .. c end
+    table.sort(seats)
+    assert(IC.court(F).offices.forge ~= 1, "the ghost still holds the seat")
+    local want = base
+    for o, c in pairs(IC.court(F).offices) do
+        if IC.house_of_cqi(F, c) == "forge" then want = want + IC.office_weight(o, "forge", F) end
+    end
+    assert(IC.court(F).houses.forge.weight == want,
+        "after " .. IC.TUNE.term_turns .. " turns the Forge weighs " .. IC.court(F).houses.forge.weight
+        .. ", not " .. want .. " (start " .. base .. " plus the seats its men hold now: " .. table.concat(seats, ",") .. ")")
+end)
+
+check("a seat's weight comes off the party it was put on when the holder's party changes mid-term", function()
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = 10
+    -- A Daemonsmith left behind when the Forgewrights were cast out: a Crown man now.
+    local left = make_character(1, ANY_SEAT, "forge")
+    local other = make_character(2, ANY_SEAT, "legion")
+    make_faction(F, IC.CHD_SUBCULTURE, {left, other}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "legion")
+    IC.add_house(F, "temple")
+    endow(F)
+    assert(IC.house_of_cqi(F, 1) == IC.CROWN, "fixture: he should sit with the Crown")
+    local crown0 = IC.court(F).houses[IC.CROWN].weight
+    assert(IC.appoint(F, "forge", 1), "the appointment should take")
+    assert(IC.court(F).houses[IC.CROWN].weight > crown0, "the Crown got nothing for the seat")
+    -- The Forgewrights come back by their renown (IC.deed_join adds the house).
+    IC.add_house(F, "forge")
+    local forge0 = IC.court(F).houses.forge.weight
+    turn = 10 + IC.TUNE.term_turns
+    assert(IC.expire_terms(F) == 1, "the term did not end")
+    local bad = {}
+    if IC.court(F).houses[IC.CROWN].weight ~= crown0 then
+        bad[#bad + 1] = "the Crown keeps the ended seat: " .. IC.court(F).houses[IC.CROWN].weight .. " vs " .. crown0
+    end
+    if IC.court(F).houses.forge.weight ~= forge0 then
+        bad[#bad + 1] = "the Forge paid for a seat it never got: " .. IC.court(F).houses.forge.weight .. " vs " .. forge0
+    end
+    assert(#bad == 0, table.concat(bad, "; "))
+end)
+
+
+check("Provoke is refused on a party under Secure Loyalty, whose countdown cannot start", function()
+as_player(function()
+    IC.state = {}
+    turn = IC.TUNE.grace_turns + 2
+    local actor = make_character(9970, ANY_SEAT, "crown")
+    local victim = make_character(9971, ANY_SEAT, "legion")
+    local faction = make_faction(F, IC.CHD_SUBCULTURE, {actor, victim}, {})
+    faction._gold = 100000
+    IC.add_house(F, "crown")
+    IC.add_house(F, "legion")
+    IC.court(F).standing[9970] = 5000
+    IC.court(F).standing[9971] = 100
+    local house = IC.court(F).houses["legion"]
+    house.loyalty = 80
+    assert(IC.favour(F, "secure", "legion"), "Secure Loyalty was refused")
+    local left = IC.protected_for(F, "legion")
+    assert(left > 0, "the fixture's party is not sworn")
+    local may, why, turns = IC.may_target(F, "provoke", 9971)
+    assert(not may and why == "sworn" and turns == left,
+        "the victim list offers Provoke on a sworn party: " .. tostring(why))
+    shown = {}
+    local standing = IC.court(F).standing[9970]
+    local ok, said = IC.plot(F, "provoke", 9970, "9971")
+    assert(not ok and said == "sworn", "Provoke on a sworn party went through: " .. tostring(said))
+    assert((house.clock or 0) == 0 and cards_at(IC.EVENTS.secede_soon[1]) == 0,
+        "a refused Provoke still started a countdown")
+    assert(IC.court(F).standing[9970] == standing, "a refused Provoke still cost influence")
+    local may_card, text = ICUI.act_check(F, "ic_act_provoke", "legion")
+    assert(not may_card and text and text:find("another " .. left .. " turn", 1, true),
+        "the Court tab's Provoke button says: " .. tostring(text))
+end)
+end)
+
+check("two separate battles between the same two commanders in one turn score twice", function()
+    deed_court({crown = 10, legion = 10})
+    local a = make_character(9991, ANY_SEAT, "crown")
+    make_faction(F, IC.CHD_SUBCULTURE, {a}, {})
+    a._won = true
+    IC.register()
+    local enemy = make_character(9500, ANY_SEAT, "crown")
+    local function battle()
+        local b = fake_battle("close_victory", "close_defeat")
+        b.has_attacker = function() return true end
+        b.attacker = function() return a end
+        b.has_defender = function() return true end
+        b.defender = function() return enemy end
+        return b
+    end
+    local first, second = battle(), battle()
+    -- THE ENGINE'S ORDER: each battle opens with PendingBattle.
+    core.listeners["ic_battle_new"]({})
+    core.listeners["ic_battle"]({character = function() return a end,
+                                 pending_battle = function() return first end})
+    assert(2 * IC.TUNE.deed_battle <= IC.TUNE.renown_turn_cap, "the turn cap would hide a second battle")
+    core.listeners["ic_battle_new"]({})
+    core.listeners["ic_battle"]({character = function() return a end,
+                                 pending_battle = function() return second end})
+    assert(IC.renown(F, "legion") == 2 * IC.TUNE.deed_battle,
+        "two battles fought and won in one turn scored " .. IC.renown(F, "legion")
+        .. " renown, one battle's worth")
+    gov_done()
+end)
+
+check("plot odds treat a one-point deficit and a one-point lead alike", function()
+as_player(function()
+    IC.state = {}
+    turn = IC.TUNE.grace_turns + 2
+    local actor = make_character(9980, ANY_SEAT, "crown")
+    local victim = make_character(9981, ANY_SEAT, "legion")
+    make_faction(F, IC.CHD_SUBCULTURE, {actor, victim}, {})
+    IC.add_house(F, "crown")
+    IC.add_house(F, "legion")
+    local base = IC.TUNE.plot_chance_rumour
+    IC.court(F).standing[9980] = 1000
+    IC.court(F).standing[9981] = 1001
+    local behind = IC.plot_chance(F, "rumour", 9980, "9981")
+    IC.court(F).standing[9980] = 1001
+    IC.court(F).standing[9981] = 1000
+    local ahead = IC.plot_chance(F, "rumour", 9980, "9981")
+    assert(behind == base and ahead == base,
+        "base " .. base .. ": one point behind gives " .. tostring(behind)
+        .. ", one point ahead gives " .. tostring(ahead))
+    IC.add_house(F, "chain")
+    local saboteur = make_character(9982, ANY_SEAT, "chain")
+    make_faction(F, IC.CHD_SUBCULTURE, {actor, victim, saboteur}, {})
+    IC.court(F).standing[9982] = 1000
+    IC.court(F).standing[9981] = 1001
+    local saved_rn = cm.random_number
+    cm.random_number = function() return base end
+    local struck, landed = pcall(IC.party_strike, F, "chain", "rumour", 9982, 9981, nil)
+    cm.random_number = saved_rn
+    assert(struck, tostring(landed))
+    assert(landed, "a rival's rumour one point behind missed on a roll of its base odds, " .. base)
+end)
+end)
+
+check("a Pledge that stops a pressed party's countdown keeps it stopped", function()
+as_player(function()
+    plot_court(9960, 9961)
+    turn = IC.TUNE.grace_turns + 2
+    local house = IC.court(F).houses["legion"]
+    local crown = IC.court(F).houses[IC.CROWN]
+    crown.weight = 40
+    house.loyalty = 50
+    house.pressed = true
+    house.clock = 2
+    IC.court(F).standing[9960] = 5000
+    rng({1})
+    assert(IC.plot(F, "pledge", 9960, "9961"), "the pledge was refused")
+    rng(nil)
+    assert(house.clock == 0, "the pledge left the clock at " .. tostring(house.clock))
+    turn = turn + 1
+    shown = {}
+    IC.tick_secession(F)
+    assert((house.clock or 0) == 0,
+        "the pledge 'stopped' the countdown at 2 and the next turn restarted it at "
+        .. tostring(house.clock) .. " with " .. cards_at(IC.EVENTS.secede_warn[1])
+        .. " fresh 'secede_warn' card(s): house.pressed=" .. tostring(house.pressed))
+end)
+end)
+
+check("a bribe that stops a pressed party's countdown keeps it stopped", function()
+as_player(function()
+    plot_court(9962, 9963)
+    turn = IC.TUNE.grace_turns + 2
+    local house = IC.court(F).houses["legion"]
+    house.loyalty = 50
+    house.pressed = true
+    house.clock = 2
+    IC.court(F).standing[9962] = 5000
+    rng({1})
+    assert(IC.plot(F, "bribe", 9962, "9963"), "the bribe was refused")
+    rng(nil)
+    assert(house.clock == 0, "the bribe left the clock at " .. tostring(house.clock))
+    assert(house.pressed == nil, "the bribe stopped the count and left the party pressed")
+end)
+end)
+
+check("a seat nobody holds any more is vacated and its weight comes off", function()
+    -- GONE WITHOUT A DEATH THE COURT HEARD: no cqi, and nobody wears the title.
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = 10
+    local man = make_character(5, ANY_SEAT, "forge")
+    local other = make_character(6, ANY_SEAT, "legion")
+    local f = make_faction(F, IC.CHD_SUBCULTURE, {man, other}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "forge")
+    IC.add_house(F, "legion")
+    endow(F)
+    local base = IC.court(F).houses.forge.weight
+    assert(IC.appoint(F, "forge", 5), "the appointment should take")
+    f._characters[1] = make_character(1005, ANY_SEAT, "forge")
+    f._characters[1]._faction = f
+    IC.reconcile_offices(F)
+    assert(IC.court(F).offices.forge == nil, "a seat held by nobody is still held")
+    assert(IC.court(F).houses.forge.weight == base,
+        "the vacated seat's weight stayed: " .. IC.court(F).houses.forge.weight .. " vs " .. base)
+end)
+
+check("a party at its breaking point in a court with no settlements dissolves", function()
+    -- A HORDE COURT (or one whose last settlement fell): men in the party, no
+    -- region anywhere. IC.nothing_to_take only dissolves a party with NOBODY in it.
+    IC.state = {}
+    factions = {}
+    transferred, rebellions, forces, wars, renames = {}, {}, {}, {}, {}
+    rebel_alive = {}
+    turn = IC.TUNE.grace_turns + 2
+    local theirs = make_character(9950, ANY_SEAT, "legion", nil, nil, nil,
+                                  "wh3_dlc23_chd_sorcerer_prophet_fire")
+    theirs._force = true
+    local mine = make_character(9951, ANY_SEAT, IC.CROWN)
+    make_faction(F, IC.CHD_SUBCULTURE, {theirs, mine}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "legion")
+    endow(F)
+    IC.court(F).houses.legion.loyalty = 0
+    assert(IC.at_breaking_point(F, "legion"), "the fixture's party is not at the floor")
+    IC.tick_secession(F)
+    local kinds = {}
+    for k = 1, #(IC.court(F).log or {}) do kinds[IC.court(F).log[k].kind] = true end
+    assert(not IC.court(F).houses.legion and kinds.dissolve and #wars == 0 and #forces == 0,
+        "a party with no town to rise in: house " .. tostring(IC.court(F).houses.legion ~= nil)
+        .. ", dissolve recorded " .. tostring(kinds.dissolve) .. ", wars forced: ["
+        .. table.concat(wars, "; ") .. "], armies " .. #forces)
+end)
+
+check("a turn start reads no loc through the standing plate", function()
+    IC.state = {}
+    local man = make_character(307, ANY_SEAT, "crown")
+    make_faction(F, IC.CHD_SUBCULTURE, {man}, {})
+    IC.add_house(F, "crown")
+    IC.court(F).standing[307] = 400
+    IC.court(F).ambition[307] = "ambitious"
+    local saved_h = cm.get_human_factions
+    cm.get_human_factions = function() return {F} end
+    ICUI.selected_cqi, ICUI.standing_shut = 307, nil
+    local reads, was = {}, common.get_localised_string
+    local ok, err = pcall(with_char_panel, {shows = 307}, function()
+        common.get_localised_string = function(k) reads[#reads + 1] = k return was(k) end
+        core.listeners["ic_standing_refresh"]({})
+        common.get_localised_string = was
+    end)
+    common.get_localised_string = was
+    cm.get_human_factions = saved_h
+    ICUI.selected_cqi = nil
+    assert(ok, err)
+    assert(#reads == 0, "the FactionTurnStart handler read " .. #reads .. " loc key(s): "
+        .. table.concat(reads, ", "))
+end)
+
+
+check("the vote bar's three percentages add up to 100", function()
+    local court = law_court({{"crown", 100}, {"legion", 100}, {"ledger", 100},
+                             {"forge", 100}, {"forge", 100}, {"forge", 100}})
+    law_vote(court, "ash", "abstain")
+    local said
+    local ok, err = pcall(with_fake_panel, function(panel)
+        ICUI.view, ICUI.law_cat, ICUI.pick = "laws", "labour", nil
+        ICUI.refresh()
+        said = {aye = panel.children.ic_lv_aye.text, nay = panel.children.ic_lv_nay.text,
+                abs = panel.children.ic_lv_abs.text}
+    end)
+    ICUI.law_cat = nil
+    ICUI.view = "court"
+    gov_done()
+    assert(ok, err)
+    local a = tonumber(string.match(said.aye or "", "(%d+)%%"))
+    local n = tonumber(string.match(said.nay or "", "(%d+)%%"))
+    local b = tonumber(string.match(said.abs or "", "(%d+)%%"))
+    assert(a and n and b, "labels: " .. tostring(said.aye) .. " / " .. tostring(said.abs) .. " / " .. tostring(said.nay))
+    assert(a + n + b == 100, string.format("the bar reads '%s', '%s', '%s': %d%% in all",
+        said.aye, said.abs, said.nay, a + n + b))
+    for _, v in ipairs({{1, 7}, {300, 500}, {1, 1}, {0, 3}, {5, 0}, {1, 2}}) do
+        local pa, pn, pb = ICUI.vote_pcts(v[1], v[2], v[1] + v[2])
+        assert(pa + pn + pb == 100, string.format("%d aye, %d nay reads %d/%d/%d",
+            v[1], v[2], pa, pn, pb))
+    end
+end)
+
+
+check("a party that leaves the court takes back the weight of a seat credited elsewhere", function()
+    -- A man left behind by a secession sits with the Crown, so his seat is the
+    -- Crown's weight. When his party is seated again and then leaves, the seat goes
+    -- and the Crown's weight for it has to go with it.
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = 10
+    local man = make_character(9980, ANY_SEAT, "chain")
+    make_faction(F, IC.CHD_SUBCULTURE, {man}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "chain")
+    endow(F)
+    local court = IC.court(F)
+    local crown = court.houses[IC.CROWN]
+    crown.weight = 100
+    court.offices.chains = 9980
+    court.terms.chains = turn + 5
+    court.seat_by.chains = IC.CROWN
+    crown.weight = crown.weight + IC.office_weight("chains", IC.CROWN, F)
+    assert(IC.house_of_cqi(F, 9980) == "chain", "the fixture's man is not of the Chain")
+    IC.remove_house(F, "chain")
+    assert(court.offices.chains == nil, "the seat was not swept with the party")
+    assert(crown.weight == 100,
+        "the Crown kept the weight of a seat that left the court: " .. crown.weight)
+    assert(court.seat_by.chains == nil, "the swept seat is still recorded as the Crown's")
+end)
+
+check("who a seat was credited to survives a save", function()
+    IC.state = {}
+    factions = {}
+    rng(nil)
+    turn = 10
+    local man = make_character(9981, ANY_SEAT, "chain")
+    make_faction(F, IC.CHD_SUBCULTURE, {man}, {})
+    IC.add_house(F, IC.CROWN)
+    IC.add_house(F, "chain")
+    endow(F)
+    local court = IC.court(F)
+    court.offices.chains = 9981
+    court.seat_by.chains = IC.CROWN
+    local packed = IC.pack(F)
+    IC.state = {}
+    IC.unpack(F, packed)
+    assert(IC.court(F).offices.chains == 9981, "the seat did not survive the save")
+    assert(IC.court(F).seat_by.chains == IC.CROWN,
+        "the seat's credit came back as " .. tostring(IC.court(F).seat_by.chains)
+        .. ": its weight would come off the wrong party when he leaves it")
+end)
+
+check("a rebel-pool faction is a rising with no secession to mark it", function()
+    IC.state = {}
+    for _, rk in ipairs(IC.RACE_ORDER) do
+        for _, key in ipairs(IC.RACES[rk].REBEL_POOL) do
+            saved[IC.RISING .. key] = nil
+            assert(IC.is_rising(key), key .. " of the " .. rk .. " rebel pool is not counted a rising")
+        end
+    end
+    assert(not IC.is_rising(F), "a court is counted a rising")
+end)
+
+check("every refusal the victim list can show has a short label", function()
+    -- may_target's reasons, read out of the shipped model. A listed row always
+    -- names a real plot and a real man, so these two never reach one.
+    local never_listed = {["no such plot"] = true, ["no such target"] = true}
+    local fh = assert(io.open(FILE, "r"))
+    local src = fh:read("*a")
+    fh:close()
+    local i = assert(src:find("function IC.may_target(", 1, true), "may_target is gone")
+    local j = assert(src:find("\nend\n", i, true))
+    local missing = {}
+    for why in src:sub(i, j):gmatch('return false, "([^"]+)"') do
+        if not never_listed[why] and not ICUI.TARGET_REFUSAL[why] then missing[#missing + 1] = why end
+    end
+    table.sort(missing)
+    assert(#missing == 0, "refusals the victim list would show as a bare No: " .. table.concat(missing, ", "))
+end)
+
+check("a figure of one turn in the help and the seat titles reads turn, not turns", function()
+    local one = plain(ICUI.help_fill("wait {renew_wait} turns and {x} turns", {renew_wait = 1, x = 3}))
+    assert(one == "wait 1 turn and 3 turns", "the help reads: " .. one)
+    assert(plain(ICUI.help_fill("{nope} turns", {})) == "{nope} turns", "an unknown name lost its braces")
+    as_player(function()
+        IC.state = {}
+        make_faction(F, IC.CHD_SUBCULTURE, {make_character(9990, ANY_SEAT, "crown")}, {})
+        IC.add_house(F, IC.CROWN)
+        local saved_tune = IC.tune
+        IC.tune = function(f, k) if k == "term_turns" then return 1 end return saved_tune(f, k) end
+        local saved_pick = ICUI.pick
+        ICUI.pick = {kind = "office", key = IC.R(F).OFFICES[1].slug}
+        local ok, line, title = pcall(function()
+            return ICUI.section_text("offices"), ICUI.pick_title()
+        end)
+        IC.tune, ICUI.pick = saved_tune, saved_pick
+        assert(ok, line)
+        assert(type(line) == "string" and line:find("lasts 1 turn.", 1, true), "the seats line reads " .. tostring(line))
+        assert(type(title) == "string" and title:find("term of 1 turn", 1, true)
+            and not title:find("1 turns", 1, true), "the pick title reads " .. tostring(title))
+    end)
 end)
 
 check("no parties' turn failed anywhere in the run", function()

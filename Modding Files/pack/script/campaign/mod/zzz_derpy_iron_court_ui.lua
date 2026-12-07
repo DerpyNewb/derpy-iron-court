@@ -1524,7 +1524,9 @@ end
 
 -- Draw it, move it, or put it away. Called on every event that could change any
 -- of the three, and safe to call when none of them did.
-function ICUI.show_standing()
+-- `quiet` from a turn handler: no loc read there (a turn-1 CTD pcall cannot catch), so
+-- the tooltip waits for the next draw.
+function ICUI.show_standing(quiet)
     local plate = comp(ICUI.STANDING)
 
     local function hide()
@@ -1588,9 +1590,11 @@ function ICUI.show_standing()
     -- plate has one state, but set_text is what every other label here uses and
     -- a second idiom is a second thing to get wrong. fit_words calls it.
     pcall(ICUI.fit_words, plate, ICUI.standing_text(faction, cqi), ICUI.STANDING_H)
-    local tip = ICUI.ambition_tip(faction, cqi)
-    plate:SetTooltipText(tip, "", true)
-    plate:SetInteractive(tip ~= "")
+    if not quiet then
+        local tip = ICUI.ambition_tip(faction, cqi)
+        plate:SetTooltipText(tip, "", true)
+        plate:SetInteractive(tip ~= "")
+    end
     pcall(function() plate:SetVisible(true) end)
     -- Created on the ui root, the plate is a SIBLING of the panel rather than a
     -- child, and siblings draw in hierarchy order - so CA's panel would paint
@@ -2689,8 +2693,9 @@ function ICUI.section_text(view)
         widths[#widths + 1] = tostring(R.TIER_SEATS[R.TIERS[i]])
     end
     return string.format(
-        "%d seats in %d tiers (%s). Each requires the rank and influence shown and lasts %d turns.",
-        #R.OFFICES, #R.TIERS, table.concat(widths, "/"), IC.tune(ICUI.player(), "term_turns"))
+        "%d seats in %d tiers (%s). Each requires the rank and influence shown and lasts %d turn%s.",
+        #R.OFFICES, #R.TIERS, table.concat(widths, "/"), IC.tune(ICUI.player(), "term_turns"),
+        IC.tune(ICUI.player(), "term_turns") == 1 and "" or "s")
 end
 
 -- Column headers per view, or nil for a view that draws cards instead of a list.
@@ -3699,6 +3704,8 @@ function ICUI.cut_text(c, text, room)
     --
     -- AT LEAST ONE CHARACTER, whatever the cell measures. A cell too narrow for
     -- "X..." is a layout fault to see rather than an empty cell to wonder at.
+    -- IN GAME string.len AND string.sub COUNT UTF-8 CHARACTERS (CA's
+    -- lib_lua_extensions replaces both), so this never splits one. Stock Lua counts bytes.
     local n = 1
     for i = 1, string.len(text) do
         if not fits(string.sub(text, 1, i) .. "...") then break end
@@ -4135,8 +4142,8 @@ function ICUI.act_check(faction, key, slug)
         return false, string.format("%s has no leader for this move "
                                     .. "to target.", name)
     end
-    local may, why = IC.may_target(faction, move.plot, target)
-    if not may then return false, ICUI.reason_text(why) end
+    local may, why, left = IC.may_target(faction, move.plot, target)
+    if not may then return false, ICUI.reason_text(why, left) end
     return true, nil, target
 end
 
@@ -4473,6 +4480,13 @@ function ICUI.pct(n, all)
     return math.floor(n * 100 / all + 0.5)
 end
 
+function ICUI.vote_pcts(aye, nay, all)
+    local pa = ICUI.pct(aye, all)
+    local pn = math.min(ICUI.pct(nay, all), 100 - pa)
+    local pb = (all and all > 0) and math.max(0, 100 - pa - pn) or 0
+    return pa, pn, pb
+end
+
 -- THE BOARD OPENS on the first law not in force in the first category with no
 -- open vote, or on the first card.
 function ICUI.law_default(faction)
@@ -4582,7 +4596,7 @@ function ICUI.draw_law_pane(panel, faction, cat, opt)
     set_text(comp("ic_law_p_nowh", panel), "If it went to the court now")
     set_text(comp("ic_law_p_now", panel), all > 0
         and string.format("Aye %d%%; Nay %d%%; %d%% would abstain",
-            ICUI.pct(p.aye, all), ICUI.pct(p.nay, all), ICUI.pct(p.abstain, all))
+            ICUI.vote_pcts(p.aye, p.nay, all))
         or "Nobody at court has influence to vote.")
     ICUI.draw_law_pbar(panel, p, all)
     local lines = ICUI.law_party_lines(faction, cat, {option = opt, stance = "aye", won = {}, push = {}})
@@ -4872,10 +4886,11 @@ function ICUI.draw_law_bar(panel, groups, t)
     end
     -- ABSTAINING OVER ITS OWN GAP, held clear of the aye label on the left and
     -- the nay label on the right, by the engine's measure.
+    local pa, pn, pb = ICUI.vote_pcts(t.aye, t.nay, all)
     local said = {
-        ic_lv_aye = string.format("Aye %d%%  (%d)", ICUI.pct(t.aye, all), t.aye),
-        ic_lv_abs = string.format("Abstaining %d%%", ICUI.pct(t.abstain, all)),
-        ic_lv_nay = string.format("Nay %d%%  (%d)", ICUI.pct(t.nay, all), t.nay),
+        ic_lv_aye = string.format("Aye %d%%  (%d)", pa, t.aye),
+        ic_lv_abs = string.format("Abstaining %d%%", pb),
+        ic_lv_nay = string.format("Nay %d%%  (%d)", pn, t.nay),
     }
     for name, text in pairs(said) do set_text(comp(name, panel), text) end
     local abs = comp("ic_lv_abs", panel)
@@ -6874,6 +6889,11 @@ function ICUI.help_fill(line, vars)
     line = string.gsub(line or "", "{@([%w_]+)}", function(name)
         return ICUI.help_icon(name) and string.format("[[img:%s]][[/img]]", ICUI.help_icon(name)) or nil
     end)
+    line = string.gsub(line, "{(%w[%w_]*)} turns", function(key)
+        local v = vars[key]
+        if type(v) ~= "number" then return nil end
+        return string.format("[[col:%s]]%s[[/col]] turn%s", ICUI.SORT_LIT, tostring(v), v == 1 and "" or "s")
+    end)
     return (string.gsub(line, "{(%w[%w_]*)}", function(key)
         local v = vars[key]
         if type(v) ~= "number" then return nil end
@@ -7176,7 +7196,8 @@ ICUI.TARGET_REFUSAL = {
     oathed = "Oath Taken", ["no seats"] = "No Offices",
     ["no provinces"] = "No Governor", spent = "Too Small",
     ["crown spent"] = "No Strength", ["no house"] = "No Party",
-    ["no grudge"] = "No Grudge", held = "Secret Held",
+    ["no grudge"] = "No Grudge", held = "Secret Held", sworn = "Sworn",
+    grace = "Not Yet",
 }
 -- "PARTY": every man this picker lists is one of the player's own lords or
 -- heroes (IC.candidates walks ONE faction's character list), so the column
@@ -7354,8 +7375,10 @@ function ICUI.mission_rows(faction)
             if plot == "council" and keys[#lines] then
                 local p = IC.law_project(faction, IC.COUNCIL, m.key)
                 local all = p.aye + p.nay + p.abstain
-                lines[#lines][4] = string.format("Aye %d%%; Nay %d%%; %d%% would abstain",
-                    ICUI.pct(p.aye, all), ICUI.pct(p.nay, all), ICUI.pct(p.abstain, all))
+                lines[#lines][4] = all > 0
+                    and string.format("Aye %d%%; Nay %d%%; %d%% would abstain",
+                        ICUI.vote_pcts(p.aye, p.nay, all))
+                    or "Nobody at court has influence to vote."
             end
         end
     elseif kind == "secret" then
@@ -7611,11 +7634,12 @@ end
 function ICUI.pick_title()
     if not ICUI.pick then return "" end
     if ICUI.pick.kind == "office" then
-        return string.format("Choose who takes %s: rank %d and %s influence, term of %d turns",
+        local term = IC.tune(ICUI.player(), "term_turns")
+        return string.format("Choose who takes %s: rank %d and %s influence, term of %d turn%s",
             loc("effect_bundles_localised_title_" .. IC.office_bundle(ICUI.pick.key, ICUI.player()),
                 ICUI.pick.key), IC.office_rank(ICUI.pick.key, ICUI.player()),
             ICUI.cost(IC.office_influence(ICUI.pick.key, ICUI.player())),
-            IC.tune(ICUI.player(), "term_turns"))
+            term, term == 1 and "" or "s")
     end
     if ICUI.pick.kind == "house" then
         -- NOT A QUESTION. Every other picker title asks one, because every other
@@ -8068,13 +8092,13 @@ function ICUI.picker_lines(faction, court)
         -- WHY A ROW IS REFUSED, in a sentence, on its button's tooltip.
         local tip = nil
         if targeting then
-            may, why_not = IC.may_target(faction, ICUI.pick.plot, cand.cqi)
+            may, why_not, short_by = IC.may_target(faction, ICUI.pick.plot, cand.cqi)
             -- THE REFUSAL IT WAS GIVEN, in one word. "Your Party" is the Crown's
             -- own men and nothing else; an unmapped code says No, not a wrong
             -- reason.
             if not may then
                 action = ICUI.TARGET_REFUSAL[why_not] or "No"
-                tip = ICUI.reason_text(why_not)
+                tip = ICUI.reason_text(why_not, short_by)
             end
         elseif plotting then
             may, why_not, short_by =
@@ -9653,7 +9677,7 @@ end, true)
 -- won in the field - so a plate left up across one would keep showing last
 -- turn's figure.
 core:add_listener("ic_standing_refresh", "FactionTurnStart", true, function()
-    ICUI.show_standing()
+    ICUI.show_standing(true)
 end, true)
 
 -- THE SCREEN'S SHARE OF THE LAYOUT.

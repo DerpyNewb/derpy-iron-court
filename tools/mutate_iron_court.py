@@ -748,7 +748,7 @@ end"""),
      """        return true"""),
     # A FULL POOL JOINING A RISING WHILE A HOUSE LIES DEAD.
     ("a full pool joining a running rising while a dead house is free", M,
-     """        if key and key ~= exclude and dead_one(key) then return key, true end""",
+     """        if key and key ~= exclude and not IC.is_human(key) and dead_one(key) then return key, true end""",
      """        if false then return key, true end"""),
 
     # AND THE WAR DROPPED. The land still changes hands and the army still
@@ -959,8 +959,10 @@ end"""),
 
     # The seven moves that fill out the columns.
     ("a strike that charges the insult once per seat", M,
-     """            IC.dismiss(faction_key, office_slug, true)""",
-     """            IC.dismiss(faction_key, office_slug)"""),
+     """against)) do
+            IC.dismiss(faction_key, office_slug, true)""",
+     """against)) do
+            IC.dismiss(faction_key, office_slug)"""),
 
     ("a strike aimed at a house that holds nothing to strike", M,
      """    if plot_key == "unseat" then
@@ -1685,8 +1687,8 @@ end)"""),
     # A NAME THE MODEL LACKS FILLED WITH NOTHING, and the sentence reads on
     # with a hole where its number was.
     ("a help number the model lacks filled in blank", U,
-     """        if type(v) ~= "number" then return nil end""",
-     """        if type(v) ~= "number" then return "" end"""),
+     """"{(%w[%w_]*)}", function(key)\n        local v = vars[key]\n        if type(v) ~= "number" then return nil end""",
+     """"{(%w[%w_]*)}", function(key)\n        local v = vars[key]\n        if type(v) ~= "number" then return "" end"""),
     # THE NUMBERS LEFT PLAIN.
     ("a help number drawn in the sentence's own colour", U,
      """        return string.format("[[col:%s]]%s[[/col]]", ICUI.SORT_LIT, tostring(v))""",
@@ -2655,13 +2657,13 @@ end"""),
 
     # THE PROVINCE HALF DROPPED: an empty party that would take land dissolves.
     ("an empty party with land to take dissolving", M,
-     """    return #(IC.defecting_provinces(faction_key, slug) or {}) == 0""",
-     """    return true"""),
+     """    if #(IC.defecting_provinces(faction_key, slug) or {}) > 0 then return false end\n""",
+     """\n"""),
 
     # THE MEMBER HALF DROPPED: a party of men with no land dissolves.
     ("a party of men dissolving because it holds no land", M,
-     """    if (members or 0) > 0 then return false end""",
-     """"""),
+     """    return (members or 0) == 0 or IC.rebel_site(faction_key, nil) == nil""",
+     """    return true"""),
 
     # DISSOLVED WITHOUT A WORD: a dissolution belongs in the event log.
     ("a party dissolving with no card", M,
@@ -2828,9 +2830,7 @@ end"""),
      ""),
     ("a feud murder quartering the base and not the chance", P,
      "    local base = T[\"plot_chance_\" .. move] or 0\n"
-     "    local edge = math.floor((IC.standing(faction_key, actor)\n"
-     "                             - IC.standing(faction_key, target)) / 10)\n"
-     "                 * T.plot_chance_per_10\n"
+     "    local edge = IC.plot_edge(faction_key, actor, target)\n"
      "    local chance = math.max(T.plot_chance_min,\n"
      "                            math.min(T.plot_chance_max, base + edge))\n"
      "    if odds_div then\n"
@@ -2838,9 +2838,7 @@ end"""),
      "    end\n",
      "    local base = T[\"plot_chance_\" .. move] or 0\n"
      "    if odds_div then base = math.floor(base / odds_div) end\n"
-     "    local edge = math.floor((IC.standing(faction_key, actor)\n"
-     "                             - IC.standing(faction_key, target)) / 10)\n"
-     "                 * T.plot_chance_per_10\n"
+     "    local edge = IC.plot_edge(faction_key, actor, target)\n"
      "    local chance = math.max(T.plot_chance_min,\n"
      "                            math.min(T.plot_chance_max, base + edge))\n"),
     ("a party murder that kills nobody", P,
@@ -3487,8 +3485,8 @@ end"""),
      """function IC.refresh_live_tune()"""),
     ("live: a live change never written into the save", M,
      """    cm:set_saved_value("derpy_ic_tuned", IC.pack_tune(IC.TUNE))
-    -- A COUNTDOWN""",
-     """    -- A COUNTDOWN"""),
+    if off.dwarf_courts == false""",
+     """    if off.dwarf_courts == false"""),
     ("live: countdowns settled when a switch goes ON", M,
      """                off[key] = not v
 """,
@@ -3631,11 +3629,11 @@ end"""),
      "                 court.rolled and \"1\" or \"\", join(last",
      "                 \"\", join(last"),
     ("office: a dismissal takes back the single weight again", M,
-     "            court.houses[slug].weight - IC.office_weight(office_slug, slug, faction_key))",
-     "            court.houses[slug].weight - IC.TUNE.weight_per_office)"),
-    ("office: a death in the seat takes back the single weight again", M,
-     "                        - IC.office_weight(office_slug, slug, faction_key))",
-     "                        - IC.TUNE.weight_per_office)"),
+     "            court.houses[paid].weight - IC.office_weight(office_slug, paid, faction_key))",
+     "            court.houses[paid].weight - IC.TUNE.weight_per_office)"),
+    ("office: a death in the seat takes back no weight", M,
+     "                court.terms[office_slug] = nil\n                IC.seat_debit(faction_key, office_slug, slug)\n",
+     "                court.terms[office_slug] = nil\n"),
     ("office: a man whose term ended never kept waiting", M,
      "    if wait > 0 then return false, \"renew\", wait end\n",
      "    if false then return false, \"renew\", wait end\n"),
@@ -4221,14 +4219,14 @@ end"""),
     end""",
      """    end"""),
     ("a bribe that wipes the insult", M,
-     """        if house then house.clock = 0 end
+     """        if house then house.clock, house.pressed = 0, nil end
     elseif plot_key == "discredit" then""",
-     """        if house then house.clock = 0; house.snubbed = nil end
+     """        if house then house.clock, house.pressed = 0, nil; house.snubbed = nil end
     elseif plot_key == "discredit" then"""),
     ("a pledge that wipes the insult", M,
-     """        if house then house.clock = 0 end
+     """        if house then house.clock, house.pressed = 0, nil end
         local crown = IC.court(faction_key).houses[IC.CROWN]""",
-     """        if house then house.clock = 0; house.snubbed = nil end
+     """        if house then house.clock, house.pressed = 0, nil; house.snubbed = nil end
         local crown = IC.court(faction_key).houses[IC.CROWN]"""),
     ("an insult's seat lost in the save", M,
      """            h.snub_key or "-")""",
@@ -4528,9 +4526,7 @@ end"""),
     ("a party paying for its move before its odds are read", P,
      """    local cost = IC.plot_cost(move, faction_key)
     local base = T["plot_chance_" .. move] or 0
-    local edge = math.floor((IC.standing(faction_key, actor)
-                             - IC.standing(faction_key, target)) / 10)
-                 * T.plot_chance_per_10
+    local edge = IC.plot_edge(faction_key, actor, target)
     local chance = math.max(T.plot_chance_min,
                             math.min(T.plot_chance_max, base + edge))
     if odds_div then
@@ -4542,9 +4538,7 @@ end"""),
      """    local cost = IC.plot_cost(move, faction_key)
     IC.add_standing(faction_key, actor, -cost)
     local base = T["plot_chance_" .. move] or 0
-    local edge = math.floor((IC.standing(faction_key, actor)
-                             - IC.standing(faction_key, target)) / 10)
-                 * T.plot_chance_per_10
+    local edge = IC.plot_edge(faction_key, actor, target)
     local chance = math.max(T.plot_chance_min,
                             math.min(T.plot_chance_max, base + edge))
     if odds_div then
@@ -5603,9 +5597,9 @@ end"""),
     ('gov: the setting off keeps a waiting choice', M,
      """        IC.court(faction_key).gov_ask = nil
     end
-    if not IC.governments_on() then IC.apply_gov_bundle(faction_key) end""",
+    -- ON OR OFF""",
      """    end
-    if not IC.governments_on() then IC.apply_gov_bundle(faction_key) end"""),
+    -- ON OR OFF"""),
     ('gov: an older save reads a government out of nothing', M,
      """    court.gov = R.GOVS[g[1] or \"\"] and g[1] or nil""",
      """    court.gov = g[1] or \"conclave\""""),
@@ -6613,14 +6607,9 @@ end"""),
     ("war: an AI court ignores the rival courts' switch", M,
      '''    if IC.TUNE.ai_council == false then return false end''',
      ''''''),
-    ("war: a rising holds a war council", M,
-     '''    for _, key in ipairs(IC.R(faction_key).REBEL_POOL) do
-        if key == faction_key then return false end
-    end
-    return true
-end''',
-     '''    return true
-end'''),
+    ("war: a rebel-pool rising counted only when a secession marked it", M,
+     '''            if k == key then return true end''',
+     ''''''),
     ("war: an AI court's vote is never resolved", M,
      '''    if not IC.council_for(faction_key) then return nil end
     local court = IC.court(faction_key)
@@ -7271,8 +7260,8 @@ end''',
 end'''),
     ("army: a court taken off the map keeps them", M,
      '''    IC.apply_army_bundles(faction_key, true)
-    IC.forget_court(faction_key)''',
-     '''    IC.forget_court(faction_key)'''),
+    if IC.agenda and''',
+     '''    if IC.agenda and'''),
 
     # THE TRAIT CARD. force_remove_trait raises "Trait Removed", a card with no
     # accept button, unless character_trait_lost is shut around the call.
@@ -7307,6 +7296,196 @@ end'''),
     ("the council wait's slider on no section", S,
      """    o:set_assigned_section(section or "start")""",
      """    o:set_assigned_section(section)"""),
+
+    # THE 2026-12-06 EDGE-CASE REVIEW. Each fix, undone the way it was before.
+    ("a lord drawn by renown given his trade before his culture", M,
+     """    return IC.trade_in(party, faction_key, culture, subtype), culture, binding""",
+     """    return IC.trade_in(party, faction_key, nil, subtype), culture, binding"""),
+    ("a lord drawn by renown losing his culture on the way to his traits", M,
+     """local bg, culture, binding = IC.deed_join(character, faction_key)""",
+     """local bg, culture, binding = (IC.deed_join(character, faction_key))"""),
+    ("a seat's weight taken off the holder's party now, not the one it was put on", M,
+     """    local paid = (court.seat_by or {})[office_slug] or fallback""",
+     """    local paid = fallback or (court.seat_by or {})[office_slug]"""),
+    ("an appointment not recording the party its weight went to", M,
+     """        court.seat_by = court.seat_by or {}\n        court.seat_by[office_slug] = slug\n    end\n    if not renewal then""",
+     """        court.seat_by = court.seat_by or {}\n    end\n    if not renewal then"""),
+    ("who a seat was credited to dropped from the save", M,
+     """            court.seat_by[bits[1]] = bits[3]\n""",
+     """\n"""),
+    ("a party's seats swept with their weight left on", M,
+     """        IC.seat_debit(faction_key, seats[i], nil)\n""",
+     """\n"""),
+    ("a splinter leaving its men's seats credited to the Crown", M,
+     """        if paid == IC.CROWN and IC.house_of_cqi(faction_key, cqi) == slug then""",
+     """        if false then"""),
+    ("seat holders under a new cqi never looked for", M,
+     """    IC.reconcile_offices(faction_key)\n""",
+     """\n"""),
+    ("a seat holder under a new cqi leaving his influence on the old one", M,
+     """                for _, t in ipairs({court.standing, court.ambition}) do""",
+     """                for _, t in ipairs({}) do"""),
+    ("a wounded man's new cqi never matched to the old", M,
+     """            if old then IC.reborn(faction_key, old, character:command_queue_index()) end""",
+     """            if false then IC.reborn(faction_key, old, character:command_queue_index()) end"""),
+    ("a wound never noted", M,
+     """                IC.note_wound(character:faction():name(), character)""",
+     """                local _ = character"""),
+    ("a wound matched on subtype alone", M,
+     """        if w.sub == sub and w.fn == fn and w.sn == sn then""",
+     """        if w.sub == sub then"""),
+    ("a wound leaving his province on the old cqi", M,
+     """    for _, t in ipairs({court.offices, court.govs}) do""",
+     """    for _, t in ipairs({court.offices}) do"""),
+    ("a wound leaving his standing on the old cqi", M,
+     """    for _, t in ipairs({court.standing, court.ambition or {}}) do""",
+     """    for _, t in ipairs({court.ambition or {}}) do"""),
+    ("a confederation snapshot taken from the list the joiners are already in", M,
+     """        for cqi in pairs(IC._known[host_key] or IC.know_all(host)) do before[cqi] = true end""",
+     """        for cqi in pairs(IC.know_all(host)) do before[cqi] = true end"""),
+    ("who is here never counted at turn start", M,
+     """        IC._wounded[faction:name()] = nil\n        IC.know_all(faction)\n""",
+     """        IC._wounded[faction:name()] = nil\n"""),
+    ("a wound leaving a province demand's sitting governor on the old cqi", M,
+     """        if a.demand and a.demand.was == old then a.demand.was, moved = new, true end\n""",
+     """\n"""),
+    ("a wound leaving a backing offer's target on the old cqi", M,
+     """                o.target, moved = new, true""",
+     """                moved = true"""),
+    ("a wound leaving an office's last holder on the old cqi", M,
+     """        if l.cqi == old then l.cqi = new end""",
+     """        if false then l.cqi = new end"""),
+    ("a wound leaving a claim on the old cqi", M,
+     """            if e.cqi == old then e.cqi = new end""",
+     """            if false then e.cqi = new end"""),
+    ("a wound leaving a bought vote on the old cqi", M,
+     """        if v.won and v.won[old] ~= nil then v.won[new], v.won[old] = v.won[old], nil end""",
+     """        if false then v.won[new], v.won[old] = v.won[old], nil end"""),
+    ("a wound leaving his own oath on the old cqi", M,
+     """        if house.oath_mine == old then house.oath_mine = new end""",
+     """        if false then house.oath_mine = new end"""),
+    ("a wound leaving a party's oath to him on the old cqi", M,
+     """        if house.oath_theirs == old then house.oath_theirs = new end""",
+     """        if false then house.oath_theirs = new end"""),
+    ("a wounded seeded lord forgotten as seeded", M,
+     """        seeded[old], seeded[new] = nil, true""",
+     """        seeded[old] = nil"""),
+    ("a wound leaving a demand's asker on the old cqi", M,
+     """        if a.demand and a.demand.cqi == old then a.demand.cqi, moved = new, true end""",
+     """        if false then a.demand.cqi, moved = new, true end"""),
+    ("a wound leaving a troops offer's lord on the old cqi", M,
+     """            if (o.kind == "backing" or o.kind == "troops") and tonumber(o.target) == old then""",
+     """            if o.kind == "backing" and tonumber(o.target) == old then"""),
+    ("a wound leaving a plot's actor on the old cqi", M,
+     """            if a.plot.actor == old then a.plot.actor, moved = new, true end""",
+     """            if false then a.plot.actor, moved = new, true end"""),
+    ("a wound leaving a plot's target on the old cqi", M,
+     """            if a.plot.target == old then a.plot.target, moved = new, true end""",
+     """            if false then a.plot.target, moved = new, true end"""),
+    ("Dwarf courts switched on with nobody counted", M,
+     """    if off.dwarf_courts == false then IC.know_courts() end\n""",
+     """\n"""),
+    ("only human courts counted at the first tick", M,
+     """        if IC.runs_court(f) and not IC._known[f:name()] then IC.know_all(f) end""",
+     """        if IC.is_human(f:name()) and not IC._known[f:name()] then IC.know_all(f) end"""),
+    ("a recruit born this turn never added to who is here", M,
+     """        if known then known[character:command_queue_index()] = true end""",
+     """        if known then local _ = character end"""),
+    ("a confederation's men never added to who is here", M,
+     """        for cqi in pairs(IC._known[host_key] or IC.know_all(host)) do before[cqi] = true end\n        IC.know_all(host)\n""",
+     """        for cqi in pairs(IC._known[host_key] or IC.know_all(host)) do before[cqi] = true end\n"""),
+    ("a co-op partner's dead hall woken as a rising", M,
+     """        if key and key ~= exclude and not IC.is_human(key) and dead_one(key) then return key, true end""",
+     """        if key and key ~= exclude and dead_one(key) then return key, true end"""),
+    ("the MCT relock listener firing once", S,
+     """    relock(o_preset:get_finalized_setting())\nend, true)\n-- MCT'S load_game""",
+     """    relock(o_preset:get_finalized_setting())\nend, false)\n-- MCT'S load_game"""),
+    ("a seat nobody wears the title of left held", M,
+     """                IC.dismiss(faction_key, office_slug, true)\n                vacated = true""",
+     """                vacated = true"""),
+    ("governments switched back on not settled", M,
+     """off.governments ~= nil""",
+     """off.governments"""),
+    ("the government's bundle following the switch only when it is off", M,
+     """    -- ON OR OFF, the bundle follows the switch, as the laws' do.\n    IC.apply_gov_bundle(faction_key)""",
+     """    if not IC.governments_on() then IC.apply_gov_bundle(faction_key) end"""),
+    ("a dismantled court leaving its demand mission open", M,
+     """    if IC.agenda and IC.agenda(faction_key).demand then IC.settle_demand(faction_key, "void") end""",
+     """"""),
+    ("a dismantled court's Book bands not kept", M,
+     """        cm:set_saved_value(IC.BOOK_KEPT .. faction_key, table.concat(kept, "/"))""",
+     """        kept = kept"""),
+    ("a court switched back on not reading its kept Book bands", M,
+     """                court.book[b[1]] = math.max(court.book[b[1]] or 0, math.min(n, #bands))""",
+     """                court.book[b[1]] = court.book[b[1]]"""),
+    ("a party with no town anywhere still seceding", M,
+     """    return (members or 0) == 0 or IC.rebel_site(faction_key, nil) == nil""",
+     """    return (members or 0) == 0"""),
+    ("a Bribe stopping the count and leaving the party pressed", M,
+     """        -- or a pressed party starts counting again next turn.\n        if house then house.clock, house.pressed = 0, nil end""",
+     """        -- or a pressed party starts counting again next turn.\n        if house then house.clock = 0 end"""),
+    ("a Pledge stopping the count and leaving the party pressed", M,
+     """        local house = IC.house_of_victim(faction_key, cqi)\n        if house then house.clock, house.pressed = 0, nil end\n        local crown""",
+     """        local house = IC.house_of_victim(faction_key, cqi)\n        if house then house.clock = 0 end\n        local crown"""),
+    ("a calming offer stopping the count and leaving the party pressed", P,
+     """        court.houses[o.target].pressed = nil\n""",
+     """\n"""),
+    ("Provoke allowed on a sworn party", M,
+     """IC.house_of_character(victim, faction_key))
+        if left > 0 then return false, "sworn", left end""",
+     """IC.house_of_character(victim, faction_key))
+        if left > 999 then return false, "sworn", left end"""),
+    ("a second battle in one turn read as the first", M,
+     """"PendingBattle", true, function()\n        IC.battles_seen = {}""",
+     """"PendingBattle", true, function()\n"""),
+    ("plot odds rounding a deficit down", M,
+     """    steps = steps >= 0 and math.floor(steps) or math.ceil(steps)""",
+     """    steps = math.floor(steps)"""),
+    ("a rival party's strike rounding a deficit down", P,
+     """    local edge = IC.plot_edge(faction_key, actor, target)""",
+     """    local edge = math.floor((IC.standing(faction_key, actor) - IC.standing(faction_key, target)) / 10) * T.plot_chance_per_10"""),
+    ("the Court tab's Provoke button naming no count for a sworn party", U,
+     """    if not may then return false, ICUI.reason_text(why, left) end""",
+     """    if not may then return false, ICUI.reason_text(why) end"""),
+    ("a vote's nay share rounded up past what the aye left", U,
+     """    local pn = math.min(ICUI.pct(nay, all), 100 - pa)""",
+     """    local pn = ICUI.pct(nay, all)"""),
+    ("the victim list showing a bare No in the grace period", U,
+     """    grace = "Not Yet",\n""",
+     """\n"""),
+    ("a house risen under its own banner not marked a rising", M,
+     """    if rebels then cm:set_saved_value(IC.RISING .. rebels, faction_key) end""",
+     """"""),
+    ("a rising holding a war council", M,
+     """    return not IC.is_rising(faction_key)""",
+     """    return true"""),
+    ("a court naming a rising for a war vote", M,
+     """    if IC.is_rising(target_key) or them:is_rebel()""",
+     """    if them:is_rebel()"""),
+    ("a house under its own banner keeping a dead rising's name", M,
+     """        cm:set_saved_value("derpy_ic_risen_" .. rebels, "")\n""",
+     """\n"""),
+    ("the turn start reading loc through the standing plate", U,
+     """    if not quiet then\n        local tip = ICUI.ambition_tip(faction, cqi)""",
+     """    if true then\n        local tip = ICUI.ambition_tip(faction, cqi)"""),
+    ("a vote's blank share rounded on its own", U,
+     """    local pb = (all and all > 0) and math.max(0, 100 - pa - pn) or 0""",
+     """    local pb = (all and all > 0) and ICUI.pct(all - (aye or 0) - (nay or 0), all) or 0"""),
+    ("the victim list naming no reason for a sworn party", U,
+     """sworn = "Sworn",""",
+     """"""),
+    ("the help printing 1 turns", U,
+     """[[/col]] turn%s", ICUI.SORT_LIT, tostring(v), v == 1 and "" or "s")""",
+     """[[/col]] turns", ICUI.SORT_LIT, tostring(v))"""),
+    ("the seats line printing 1 turns", U,
+     """        IC.tune(ICUI.player(), "term_turns") == 1 and "" or "s")""",
+     """        "s")"""),
+    ("the seat picker's title printing 1 turns", U,
+     """            term, term == 1 and "" or "s")""",
+     """            term, "s")"""),
+    ("a court with no influence showing three 0% shares on the council list", U,
+     """                    or "Nobody at court has influence to vote.""",
+     """                    or "Aye 0%; Nay 0%; 0% would abstain"""),
 ]
 
 
